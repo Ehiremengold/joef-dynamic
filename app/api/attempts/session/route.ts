@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
+import { orderSeed } from "@/lib/shuffle";
 import { errorResponse } from "@/lib/api";
 import { getTakerSession } from "@/lib/auth/session";
 import { getExam, isOpen } from "@/lib/data/exams";
 import { hasAttempt } from "@/lib/data/attempts";
-import {
+import { awayFrom,
   getSession,
   isExpired,
   saveAnswers,
@@ -83,7 +84,7 @@ export async function POST(req: NextRequest) {
         exam,
         taker,
         answers: session.answers,
-        sessionId: session.id,
+        session,
       });
       return NextResponse.json({
         expired: true,
@@ -94,7 +95,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       // Which sitting this is: a retake, or the next candidate at this computer, is a different one.
       sittingId: session.id,
+      // What this pupil's order of the questions and options is worked out from (lib/shuffle).
+      orderSeed: orderSeed(exam.id, taker.id),
       answers: session.answers,
+      // Carried on in the browser after a refresh: they never go back down.
+      leftCount: session.leftCount,
+      awaySeconds: session.awaySeconds,
       secondsLeft: secondsLeft(session, exam),
     });
   } catch (e) {
@@ -128,7 +134,9 @@ export async function PATCH(req: NextRequest) {
         exam,
         taker,
         answers: session.answers,
-        sessionId: session.id,
+        session,
+        // The time away the browser just counted (it may have been away when the bell went).
+        away: awayFrom(session, body),
       });
       return NextResponse.json({
         expired: true,
@@ -136,7 +144,7 @@ export async function PATCH(req: NextRequest) {
       });
     }
 
-    await saveAnswers(session.id, exam, body.answers);
+    await saveAnswers(session, exam, body.answers, awayFrom(session, body));
     return NextResponse.json({ secondsLeft: secondsLeft(session, exam) });
   } catch (e) {
     return errorResponse(e);

@@ -1,15 +1,32 @@
 import "server-only";
 import { listAttempts } from "./attempts";
 import { percent, toAttemptQuestion } from "@/lib/results";
-import type { AnswerReview, Attempt, Exam, ExamAnalysis } from "@/lib/types";
+import { orderSeed, sittingOrder, type SittingOrder } from "@/lib/shuffle";
+import type { AnswerReview, Attempt, AttemptQuestion, Exam, ExamAnalysis } from "@/lib/types";
+
+/** The order the pupil saw this result's questions and options in (see reviewOf). */
+function seenOrder(attempt: Attempt, exam: Exam | null, questions: AttemptQuestion[]): SittingOrder {
+  const takerId = attempt.studentId ?? attempt.candidateId;
+  if (exam && takerId && attempt.startedAt) {
+    return sittingOrder({ questions, shuffleQuestions: exam.shuffleQuestions, shuffleOptions: exam.shuffleOptions }, orderSeed(exam.id, takerId));
+  }
+  return { questions: questions.map((_, i) => i), options: questions.map((q) => q.options.map((_, i) => i)) };
+}
 
 /**
  * A result question by question. It is marked against the copy of the
  * questions kept with it, or for an older result (before 0020) against
  * `exam`'s questions as they are now; with neither, it has no questions.
+ *
+ * It is shown in the order the pupil saw (lib/shuffle), questions and
+ * options, each question saying its number on the test. A result from
+ * before shuffling (no start time recorded, 0024) or of a deleted test
+ * keeps the test's own order. If a teacher changed the test's shuffle
+ * settings since, the order is worked out from the settings as they are now.
  */
 export function reviewOf(attempt: Attempt, exam: Exam | null): AnswerReview {
   const questions = attempt.questions ?? (exam?.questions ?? []).map(toAttemptQuestion);
+  const order = seenOrder(attempt, exam, questions);
   return {
     attemptId: attempt.id,
     examTitle: attempt.examTitle,
@@ -18,8 +35,19 @@ export function reviewOf(attempt: Attempt, exam: Exam | null): AnswerReview {
     score: attempt.score,
     total: attempt.total,
     submittedAt: attempt.submittedAt,
-    // A question it has no answer for (the exam grew since) counts as unanswered.
-    items: questions.map((q, i) => ({ ...q, chosen: Number.isInteger(attempt.answers[i]) ? attempt.answers[i] : null })),
+    items: order.questions.map((qi) => {
+      const q = questions[qi];
+      const options = order.options[qi];
+      // A question it has no answer for (the exam grew since) counts as unanswered.
+      const chosen = attempt.answers[qi];
+      return {
+        text: q.text,
+        options: options.map((oi) => q.options[oi]),
+        correctIndex: options.indexOf(q.correctIndex),
+        chosen: Number.isInteger(chosen) ? options.indexOf(chosen as number) : null,
+        testNumber: qi + 1,
+      };
+    }),
     source: attempt.questions ? "snapshot" : "current",
   };
 }

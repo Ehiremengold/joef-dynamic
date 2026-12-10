@@ -7,7 +7,7 @@ import { forgetSignedIn, SIGNED_IN, useApi, useInvalidate } from "@/lib/client/a
 import { formatExamTime } from "@/lib/lagosTime";
 import Nav from "@/components/Nav";
 import Footer from "@/components/Footer";
-import TestRunner, { type SubmittedResult } from "@/components/portal/TestRunner";
+import TestRunner, { enterTestFullScreen, type SubmittedResult } from "@/components/portal/TestRunner";
 import AnswerReviewLoader from "@/components/portal/AnswerReviewLoader";
 import GuideTour from "@/components/portal/GuideTour";
 import { STUDENT_AREA_TOUR, STUDENT_SIGNIN_TOUR } from "@/lib/tours";
@@ -309,7 +309,11 @@ function TakeTest({
           <button
             type="button"
             disabled={!exam}
-            onClick={() => setStep("test")}
+            onClick={() => {
+                // Full screen has to start from the press itself (browsers allow nothing else).
+                enterTestFullScreen();
+                setStep("test");
+              }}
             className="mt-6 w-full cursor-pointer rounded-btn bg-brand-red px-6 py-3.5 font-semibold text-white transition-colors duration-200 hover:bg-brand-red-dark disabled:cursor-not-allowed disabled:opacity-50"
           >
             Start test

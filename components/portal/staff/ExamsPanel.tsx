@@ -10,6 +10,9 @@ import { parseQuestions } from "@/lib/questionParser";
 import { examAccess, isAdmin, teachesIn, type ExamAccess } from "@/lib/roles";
 import { CLASSES, type Class, type ClassName, type Exam, type SignedInStaff } from "@/lib/types";
 import { useConfirm } from "./useConfirm";
+import { timeTaken } from "@/lib/integrity";
+import { questionsReferToEachOther } from "@/lib/shuffle";
+import LeftTheTest from "./LeftTheTest";
 import EntranceAccess from "./EntranceAccess";
 import SendToScoresDialog from "./SendToScoresDialog";
 import BatchSendToScoresDialog from "./BatchSendToScoresDialog";
@@ -523,7 +526,7 @@ function ExamCard({
           {access !== "view" && (
             <IconButton
               icon="details"
-              label={panel === "details" ? "Hide title, class & duration" : "Edit title, class & duration"}
+              label={panel === "details" ? "Hide title, class, duration & shuffling" : "Edit title, class, duration & shuffling"}
               pressed={panel === "details"}
               tour="exam-details"
               onClick={() => setPanel(panel === "details" ? "none" : "details")}
@@ -612,6 +615,8 @@ type Sitting = {
   secondsLeft: number;
   extraMins: number;
   lastSeenAt: string;
+  leftCount: number;
+  awaySeconds: number;
 };
 type Submitted = {
   id: string;
@@ -619,6 +624,9 @@ type Submitted = {
   score: number;
   total: number;
   submittedAt: string;
+  startedAt: string | null;
+  leftCount: number | null;
+  awaySeconds: number | null;
 };
 
 function mmss(secs: number) {
@@ -674,8 +682,16 @@ function DetailsEditor({
   const [title, setTitle] = useState(exam.title);
   const [className, setClassName] = useState(exam.className ?? "JS1");
   const [durationMins, setDurationMins] = useState(exam.durationMins);
+  const [shuffleQuestions, setShuffleQuestions] = useState(exam.shuffleQuestions);
+  const [shuffleOptions, setShuffleOptions] = useState(exam.shuffleOptions);
   const changed =
-    title.trim() !== exam.title || durationMins !== exam.durationMins || (exam.type === "class" && className !== exam.className);
+    title.trim() !== exam.title ||
+    durationMins !== exam.durationMins ||
+    (exam.type === "class" && className !== exam.className) ||
+    shuffleQuestions !== exam.shuffleQuestions ||
+    shuffleOptions !== exam.shuffleOptions;
+  // A test that leans on a passage or on other questions keeps its order whatever is chosen (lib/shuffle).
+  const keptInOrder = questionsReferToEachOther(exam.questions);
   const valid = title.trim() !== "" && Number.isInteger(durationMins) && durationMins >= 1 && durationMins <= 180;
 
   async function save(e: React.FormEvent) {
@@ -683,6 +699,9 @@ function DetailsEditor({
     const saved = await onSave({
       title: title.trim(),
       durationMins,
+      // Only when changed, so a test can be renamed before the shuffle columns (0024) exist.
+      ...(shuffleQuestions !== exam.shuffleQuestions ? { shuffleQuestions } : {}),
+      ...(shuffleOptions !== exam.shuffleOptions ? { shuffleOptions } : {}),
       ...(exam.type === "class" ? { className } : {}),
     });
     // Closing shows the card with its new title and class.
@@ -692,7 +711,7 @@ function DetailsEditor({
   const FIELD = "mt-1 w-full rounded-btn border border-smoke bg-white px-3 py-2 text-sm outline-none focus:border-brand-navy";
   return (
     <form onSubmit={save} className="border-t border-smoke p-5">
-      <p className="font-display text-sm font-bold tracking-tight">Title, class &amp; duration</p>
+      <p className="font-display text-sm font-bold tracking-tight">Title, class, duration &amp; shuffling</p>
       <div className="mt-3 grid gap-3 sm:grid-cols-[1fr_auto_auto]">
         <label className="text-[13px] font-semibold">
           Title
@@ -719,6 +738,25 @@ function DetailsEditor({
             className={`${FIELD} sm:w-24`}
           />
         </label>
+      </div>
+      <div data-tour="exam-shuffle" className="mt-3 space-y-1.5 text-[13px]">
+        <label className="flex cursor-pointer items-center gap-2 font-semibold">
+          <input type="checkbox" checked={shuffleQuestions} onChange={(e) => setShuffleQuestions(e.target.checked)} className="h-4 w-4 cursor-pointer accent-brand-green" />
+          Shuffle the question order for each pupil
+        </label>
+        {shuffleQuestions && keptInOrder && (
+          <p className="pl-6 text-pewter">
+            This test mentions a passage, a poem or other questions by number, so its questions stay in order anyway.
+          </p>
+        )}
+        <label className="flex cursor-pointer items-center gap-2 font-semibold">
+          <input type="checkbox" checked={shuffleOptions} onChange={(e) => setShuffleOptions(e.target.checked)} className="h-4 w-4 cursor-pointer accent-brand-green" />
+          Shuffle the answer options for each pupil
+        </label>
+        <p className="pl-6 text-pewter">
+          Off unless you turn it on. Options like &ldquo;All of the above&rdquo; or &ldquo;Both A and C&rdquo; keep that question&rsquo;s
+          options in order. Marking is the same either way.
+        </p>
       </div>
       {exam.type === "class" && className !== exam.className && (
         <p className="mt-2 text-[13px] text-ink">
@@ -919,6 +957,7 @@ function SittingsPanel({ exam, authFetch, access }: { exam: Exam; authFetch: Aut
                   {s.answered}/{s.total} answered
                   {s.extraMins > 0 ? ` · +${s.extraMins} min granted` : ""}
                 </p>
+                <LeftTheTest leftCount={s.leftCount} awaySeconds={s.awaySeconds} />
               </div>
               <span
                 className={`rounded-btn px-2.5 py-1 font-display text-sm font-bold tabular-nums ${
@@ -961,8 +1000,9 @@ function SittingsPanel({ exam, authFetch, access }: { exam: Exam; authFetch: Aut
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-semibold">{a.takerName}</p>
                   <p className="text-[13px] text-graphite">
-                    {new Date(a.submittedAt).toLocaleString()}
+                    {[new Date(a.submittedAt).toLocaleString(), timeTaken(a.startedAt, a.submittedAt)].filter(Boolean).join(" · ")}
                   </p>
+                  <LeftTheTest leftCount={a.leftCount} awaySeconds={a.awaySeconds} />
                 </div>
                 <span className="font-display text-sm font-bold tabular-nums">
                   {a.score}/{a.total}

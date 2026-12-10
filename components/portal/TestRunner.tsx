@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PublicExam } from "@/lib/types";
 import RichText from "./RichText";
+import { sittingOrder, type SittingOrder } from "@/lib/shuffle";
+import { useConfirm } from "@/components/portal/staff/useConfirm";
 import GuideTour from "./GuideTour";
 import { TEST_TOUR } from "@/lib/tours";
 
@@ -34,6 +36,47 @@ function keepPlace(sittingId: string, index: number) {
   } catch {
     // Storage blocked: a refresh opens on the first unanswered question instead.
   }
+}
+
+type WebkitDocument = Document & {
+  webkitFullscreenEnabled?: boolean;
+  webkitFullscreenElement?: Element | null;
+  webkitExitFullscreen?: () => Promise<void> | void;
+};
+type WebkitElement = HTMLElement & { webkitRequestFullscreen?: () => Promise<void> | void };
+
+/** Whether this browser can show the test full screen (iPhones can't: they only allow it for videos). */
+export function canGoFullScreen(): boolean {
+  if (typeof document === "undefined") return false;
+  const d = document as WebkitDocument;
+  return !!(d.fullscreenEnabled || d.webkitFullscreenEnabled);
+}
+
+const inFullScreen = () => {
+  const d = document as WebkitDocument;
+  return !!(d.fullscreenElement || d.webkitFullscreenElement);
+};
+
+/** Ignore a refusal: the test then shows its "go full screen" button. */
+const quietly = (p: Promise<void> | void | undefined) => {
+  if (p && typeof p.catch === "function") p.catch(() => undefined);
+};
+
+/**
+ * Put the page in full screen for a test. Browsers only allow it straight
+ * from a press, so it is called from "Start test" and from the test's own
+ * "Go full screen" button.
+ */
+export function enterTestFullScreen(): void {
+  if (!canGoFullScreen() || inFullScreen()) return;
+  const el = document.documentElement as WebkitElement;
+  quietly(el.requestFullscreen ? el.requestFullscreen() : el.webkitRequestFullscreen?.());
+}
+
+function leaveFullScreen(): void {
+  if (typeof document === "undefined" || !inFullScreen()) return;
+  const d = document as WebkitDocument;
+  quietly(d.exitFullscreen ? d.exitFullscreen() : d.webkitExitFullscreen?.());
 }
 
 /** "4, 7 and 12"; a long list stops after ten: "1, 2, … 10 and 25 more". */
@@ -71,6 +114,23 @@ export default function TestRunner({
   const barRef = useRef<HTMLDivElement>(null);
   const [barHeight, setBarHeight] = useState(0);
 
+  // This pupil's order of the questions and options (lib/shuffle), set once the sitting is known.
+  const [order, setOrder] = useState<SittingOrder | null>(null);
+  // Leaving the test (another app or tab, a locked phone) is counted and shown to the teacher.
+  const leftRef = useRef(0);
+  const awayRef = useRef(0);
+  const [leftCount, setLeftCount] = useState(0);
+  const [sawRules, setSawRules] = useState(false);
+  // The current spell away from the test: when it began, and whether it has been counted yet.
+  const awaySince = useRef<number | null>(null);
+  const awayCounted = useRef(false);
+  const blurTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Full screen, where the browser allows it: leaving it hides the questions and counts as leaving.
+  const [needsFullScreen] = useState(canGoFullScreen);
+  const [isFullScreen, setIsFullScreen] = useState(() => typeof document !== "undefined" && inFullScreen());
+  // An in-page "Submit anyway?" box: the browser's own would drop full screen.
+  const { confirm, dialog } = useConfirm();
+
   const submittedRef = useRef(false);
   const answersRef = useRef(answers);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -85,11 +145,14 @@ export default function TestRunner({
     () => answers.filter((a) => a !== null).length,
     [answers]
   );
+  // The test's question numbers in the order this pupil sees them (lib/shuffle).
+  const shown = useMemo(() => order?.questions ?? exam.questions.map((_, i) => i), [order, exam.questions]);
 
   /** Finish for good — used by both the expiry path and a normal submit. */
   const finish = useCallback((result: SubmittedResult) => {
     submittedRef.current = true;
     if (saveTimer.current) clearTimeout(saveTimer.current);
+    leaveFullScreen();
     onFinishedRef.current(result);
   }, []);
 
@@ -117,9 +180,14 @@ export default function TestRunner({
         );
         setAnswers(restored);
         sittingId.current = d.sittingId ?? exam.id;
-        // Back where they were after a refresh; otherwise the first question still to answer.
+        const ord = sittingOrder(exam, d.orderSeed ?? sittingId.current);
+        setOrder(ord);
+        leftRef.current = Number(d.leftCount) || 0;
+        awayRef.current = Number(d.awaySeconds) || 0;
+        setLeftCount(leftRef.current);
+        // Back where they were after a refresh; otherwise the first question still to answer (in their order).
         const place = readPlace(sittingId.current);
-        const firstOpen = restored.findIndex((a) => a === null);
+        const firstOpen = ord.questions.findIndex((qi) => restored[qi] === null);
         setCurrent(
           place !== null && place >= 0 && place < exam.questions.length ? place : Math.max(firstOpen, 0)
         );
@@ -135,7 +203,25 @@ export default function TestRunner({
     return () => {
       cancelled = true;
     };
-  }, [exam.id, exam.questions, finish]);
+  }, [exam, finish]);
+
+  /**
+   * How often, and how long in all, the pupil has left the test, including
+   * a spell away still going on: sent with every save, the beacon and the
+   * submit, so time away isn't lost if the test ends or the page closes then.
+   */
+  function awayReport() {
+    const ongoing = awaySince.current !== null && awayCounted.current ? (Date.now() - awaySince.current) / 1000 : 0;
+    return { leftCount: leftRef.current, awaySeconds: Math.floor(awayRef.current + ongoing) };
+  }
+
+  /** Save the answers and the counts in a way that survives the page closing (sendBeacon). */
+  function beaconSave() {
+    navigator.sendBeacon?.(
+      "/api/attempts/session/beacon",
+      new Blob([JSON.stringify({ examId: exam.id, answers: answersRef.current, ...awayReport() })], { type: "application/json" })
+    );
+  }
 
   /**
    * Push the current answers and re-sync the clock. The server's secondsLeft is
@@ -149,7 +235,7 @@ export default function TestRunner({
       const res = await fetch("/api/attempts/session", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ examId: exam.id, answers: answersRef.current }),
+        body: JSON.stringify({ examId: exam.id, answers: answersRef.current, ...awayReport() }),
       });
       const d = await res.json();
       if (!res.ok) throw new Error(d.error || "save failed");
@@ -205,11 +291,13 @@ export default function TestRunner({
   async function submit(auto = false) {
     if (submittedRef.current) return;
     if (!auto && answered < exam.questions.length) {
-      const open = answers.flatMap((a, i) => (a === null ? [i + 1] : []));
-      const ok = window.confirm(
-        `You have answered ${answered} of ${exam.questions.length} questions. ` +
-          `Question${open.length === 1 ? "" : "s"} ${listNumbers(open)} ${open.length === 1 ? "has" : "have"} no answer. Submit anyway?`
-      );
+      // Numbered as this pupil sees them.
+      const open = shown.flatMap((qi, pos) => (answers[qi] === null ? [pos + 1] : []));
+      const ok = await confirm({
+        title: "Submit with questions unanswered?",
+        message: `You have answered ${answered} of ${exam.questions.length} questions. Question${open.length === 1 ? "" : "s"} ${listNumbers(open)} ${open.length === 1 ? "has" : "have"} no answer.`,
+        confirmLabel: "Submit anyway",
+      });
       if (!ok) return;
     }
     submittedRef.current = true;
@@ -221,10 +309,11 @@ export default function TestRunner({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         // Identity comes from the server-side taker session, not the body.
-        body: JSON.stringify({ examId: exam.id, answers: answersRef.current }),
+        body: JSON.stringify({ examId: exam.id, answers: answersRef.current, ...awayReport() }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Could not submit test");
+      leaveFullScreen();
       onFinishedRef.current(data.attempt);
     } catch (e) {
       submittedRef.current = false;
@@ -253,33 +342,114 @@ export default function TestRunner({
     return () => clearInterval(t);
   }, [secondsLeft === null]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Coming back to the tab: flush anything pending and re-sync the clock, which
-  // may have run out while the student was away.
+  /**
+   * Leaving the test, counted and shown to the teacher:
+   *  - the page hidden (another app or tab, a locked phone): counted at once,
+   *    and sent straight away, so closing the browser while away doesn't hide it;
+   *  - another window taking the focus for more than two seconds (not a frame
+   *    inside the page);
+   *  - leaving full screen, where the browser allows it (the questions are
+   *    hidden until they go back).
+   * The time away is added when they're back: visible, focused and, if needed,
+   * in full screen again. Coming back also saves and re-syncs the clock, which
+   * may have run out meanwhile.
+   */
   useEffect(() => {
-    function onVisible() {
-      if (document.visibilityState === "visible" && !submittedRef.current) save();
+    if (starting || startError) return;
+    function countLeave() {
+      blurTimer.current = null;
+      if (awayCounted.current || submittedRef.current) return;
+      awayCounted.current = true;
+      leftRef.current += 1;
+      setLeftCount(leftRef.current);
+      beaconSave();
     }
-    document.addEventListener("visibilitychange", onVisible);
-    window.addEventListener("focus", onVisible);
+    function leave(certain: boolean) {
+      if (submittedRef.current) return;
+      if (!certain && document.activeElement?.tagName === "IFRAME") return;
+      if (awaySince.current === null) {
+        awaySince.current = Date.now();
+        awayCounted.current = false;
+      }
+      if (certain) {
+        // A focus loss just before the page hid (switching apps) is this same spell: count it now.
+        if (blurTimer.current) clearTimeout(blurTimer.current);
+        countLeave();
+      } else if (!awayCounted.current && !blurTimer.current) {
+        blurTimer.current = setTimeout(countLeave, 2000);
+      }
+    }
+    function back() {
+      if (document.visibilityState === "hidden" || (needsFullScreen && !inFullScreen())) return;
+      if (blurTimer.current) clearTimeout(blurTimer.current);
+      blurTimer.current = null;
+      if (awaySince.current !== null && awayCounted.current) awayRef.current += (Date.now() - awaySince.current) / 1000;
+      awaySince.current = null;
+      awayCounted.current = false;
+      if (!submittedRef.current) save();
+    }
+    const onVisibility = () => (document.visibilityState === "hidden" ? leave(true) : back());
+    const onBlur = () => leave(false);
+    // Leaving full screen is leaving the test; going back is coming back (the shown state has its own effect below).
+    const onFullScreen = () => (inFullScreen() ? back() : leave(true));
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("focus", back);
+    document.addEventListener("fullscreenchange", onFullScreen);
+    document.addEventListener("webkitfullscreenchange", onFullScreen);
     return () => {
-      document.removeEventListener("visibilitychange", onVisible);
-      window.removeEventListener("focus", onVisible);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("focus", back);
+      document.removeEventListener("fullscreenchange", onFullScreen);
+      document.removeEventListener("webkitfullscreenchange", onFullScreen);
+      if (blurTimer.current) clearTimeout(blurTimer.current);
     };
-  }, [save]);
+  }, [starting, startError, exam.id, save, needsFullScreen]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /**
+   * Whether the page is in full screen right now, for hiding the questions
+   * when it isn't. Listened for from the start (Start test asks for full
+   * screen while the sitting is still opening) and read again once open.
+   */
+  useEffect(() => {
+    const sync = () => setIsFullScreen(inFullScreen());
+    sync();
+    document.addEventListener("fullscreenchange", sync);
+    document.addEventListener("webkitfullscreenchange", sync);
+    return () => {
+      document.removeEventListener("fullscreenchange", sync);
+      document.removeEventListener("webkitfullscreenchange", sync);
+    };
+  }, [starting]);
+
+  /**
+   * No copying the test: selecting text, copy and cut, the right-click and
+   * long-press menus, dragging text out, and the copy, select-all, save and
+   * print shortcuts are all turned off while it runs (printing shows nothing
+   * either; see the style below). It can't stop a photo of the screen, which
+   * is why leaving the test is recorded too.
+   */
+  useEffect(() => {
+    if (starting || startError) return;
+    const stop = (e: Event) => e.preventDefault();
+    const keys = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && ["c", "x", "a", "p", "s", "u"].includes(e.key.toLowerCase())) e.preventDefault();
+    };
+    const blocked = ["copy", "cut", "contextmenu", "dragstart", "selectstart"] as const;
+    blocked.forEach((t) => document.addEventListener(t, stop));
+    document.addEventListener("keydown", keys);
+    return () => {
+      blocked.forEach((t) => document.removeEventListener(t, stop));
+      document.removeEventListener("keydown", keys);
+    };
+  }, [starting, startError]);
 
   // Leaving the page: get the last answer down before the tab dies. sendBeacon
   // survives unload where fetch does not.
   useEffect(() => {
     function onHide() {
-      if (submittedRef.current) return;
-      const body = JSON.stringify({
-        examId: exam.id,
-        answers: answersRef.current,
-      });
-      navigator.sendBeacon?.(
-        "/api/attempts/session/beacon",
-        new Blob([body], { type: "application/json" })
-      );
+      if (!submittedRef.current) beaconSave();
     }
     window.addEventListener("pagehide", onHide);
     return () => {
@@ -310,11 +480,18 @@ export default function TestRunner({
   const lastMinute = total <= 60;
   const underFiveMinutes = total <= 5 * 60;
   const count = exam.questions.length;
-  const q = exam.questions[current];
+  // `current` is the position in this pupil's order; `qi` the test's own question number.
+  const qi = shown[current];
+  const q = exam.questions[qi];
+  const optionOrder = order?.options[qi] ?? q.options.map((_, i) => i);
   const last = current === count - 1;
 
   return (
-    <div>
+    // No selecting or long-press copying of the test's text (see the copy effect above).
+    <div className="select-none [-webkit-touch-callout:none]">
+      {dialog}
+      {/* Printing the test shows nothing. */}
+      <style>{`@media print { body * { visibility: hidden !important; } }`}</style>
       {/*
         Pinned just under the site menu (h-14), so the time is never out of
         sight however far they scroll; the menu's own dropdown still opens
@@ -363,8 +540,52 @@ export default function TestRunner({
       <div className="mx-auto max-w-[760px]">
         <div className="mb-3 flex justify-end">
           {/* Only when asked: a tour starting by itself would eat into the timer. */}
-          <GuideTour id="test-runner-v1" steps={TEST_TOUR} label="How this test works" autoStart={false} tone="light" />
+          <GuideTour id="test-runner-v3" steps={TEST_TOUR} label="How this test works" autoStart={false} tone="light" />
         </div>
+        {sawRules ? (
+          <p data-tour="test-rules" className="mb-4 text-[13px] text-pewter">
+            Copying is off. Leaving the test{needsFullScreen ? " or full screen" : ""} is recorded and your teacher can see it.
+          </p>
+        ) : (
+          <div data-tour="test-rules" role="note" className="mb-4 rounded-card border border-brand-gold bg-brand-gold/15 px-4 py-3 text-sm text-ink">
+            <p className="font-semibold">Before you start</p>
+            <ul className="mt-1 list-disc space-y-0.5 pl-5">
+              <li>Copying the questions is turned off.</li>
+              {needsFullScreen && <li>The test runs in full screen. Leaving full screen hides the questions until you return.</li>}
+              <li>
+                Leaving this test (switching to another app or tab, leaving full screen, or locking your phone) is recorded,
+                with how long you were away, and your teacher can see it. Stay on this page until you submit.
+              </li>
+              <li>Your questions and options may be in a different order from your classmates&rsquo;.</li>
+            </ul>
+            <button type="button" onClick={() => setSawRules(true)} className="mt-2 cursor-pointer font-semibold text-brand-navy underline">
+              I understand
+            </button>
+          </div>
+        )}
+        {leftCount > 0 && (
+          <p data-tour="test-left" role="alert" className="mb-4 rounded-btn border border-brand-red bg-brand-red/10 px-4 py-3 text-sm font-semibold text-brand-red">
+            You have left this test {leftCount === 1 ? "once" : `${leftCount} times`}. This is recorded and your teacher can see
+            it. Stay on this page until you submit.
+          </p>
+        )}
+        {needsFullScreen && !isFullScreen ? (
+          <div data-tour="test-fullscreen" className="rounded-card border border-brand-navy bg-white p-6 text-center">
+            <p className="font-display text-lg font-bold tracking-tight">This test runs in full screen</p>
+            <p className="mx-auto mt-2 max-w-[520px] text-sm text-graphite">
+              Press the button to see your questions. Leaving full screen hides them again and is recorded, like leaving the test.
+              The clock keeps running.
+            </p>
+            <button
+              type="button"
+              onClick={enterTestFullScreen}
+              className="mt-4 cursor-pointer rounded-btn bg-brand-navy px-6 py-3 font-semibold text-white hover:bg-ink"
+            >
+              Go full screen and continue
+            </button>
+          </div>
+        ) : (
+        <>
         <section data-tour="test-question" ref={questionRef} aria-labelledby="question-title" className="scroll-mt-32 rounded-card border border-smoke bg-white p-5 md:p-6">
           <p className="text-[13px] font-semibold uppercase tracking-wide text-pewter">
             Question {current + 1} of {count}
@@ -380,8 +601,9 @@ export default function TestRunner({
             <RichText text={q.text} />
           </p>
           <div className="mt-5 grid gap-2" role="radiogroup" aria-labelledby="question-title">
-            {q.options.map((opt, oi) => {
-              const chosen = answers[current] === oi;
+            {optionOrder.map((oi, pos) => {
+              const opt = q.options[oi];
+              const chosen = answers[qi] === oi;
               return (
                 <label
                   key={oi}
@@ -395,7 +617,7 @@ export default function TestRunner({
                     type="radio"
                     name={`q-${q.id}`}
                     checked={chosen}
-                    onChange={() => choose(current, oi)}
+                    onChange={() => choose(qi, oi)}
                     className="sr-only"
                   />
                   <span
@@ -404,7 +626,7 @@ export default function TestRunner({
                     }`}
                     aria-hidden="true"
                   >
-                    {String.fromCharCode(65 + oi)}
+                    {String.fromCharCode(65 + pos)}
                   </span>
                   <span className="text-sm font-medium">
                     <RichText text={opt} />
@@ -456,21 +678,22 @@ export default function TestRunner({
             </p>
           </div>
           <ol className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(2.75rem,1fr))] gap-2">
-            {exam.questions.map((question, qi) => {
-              const done = answers[qi] !== null;
-              const here = qi === current;
+            {shown.map((qIndex, pos) => {
+              const question = exam.questions[qIndex];
+              const done = answers[qIndex] !== null;
+              const here = pos === current;
               return (
                 <li key={question.id}>
                   <button
                     type="button"
-                    onClick={() => goTo(qi)}
+                    onClick={() => goTo(pos)}
                     aria-current={here ? "step" : undefined}
-                    aria-label={`Question ${qi + 1}, ${done ? "answered" : "not answered"}`}
+                    aria-label={`Question ${pos + 1}, ${done ? "answered" : "not answered"}`}
                     className={`h-11 w-full cursor-pointer rounded-btn text-sm font-bold tabular-nums transition-colors duration-150 ${
                       done ? "bg-brand-navy text-white hover:bg-ink" : "border border-pewter bg-white text-ink hover:bg-mist"
                     } ${here ? "ring-2 ring-brand-gold ring-offset-2" : ""}`}
                   >
-                    {qi + 1}
+                    {pos + 1}
                   </button>
                 </li>
               );
@@ -494,6 +717,8 @@ export default function TestRunner({
             {submitting ? "Submitting…" : "Submit test"}
           </button>
         </div>
+        </>
+        )}
       </div>
     </div>
   );

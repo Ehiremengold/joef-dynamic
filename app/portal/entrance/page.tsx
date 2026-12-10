@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import Nav from "@/components/Nav";
 import Footer from "@/components/Footer";
-import TestRunner, { type SubmittedResult } from "@/components/portal/TestRunner";
+import TestRunner, { enterTestFullScreen, type SubmittedResult } from "@/components/portal/TestRunner";
 import GuideTour from "@/components/portal/GuideTour";
 import { ENTRANCE_TOUR } from "@/lib/tours";
 import type { PublicExam } from "@/lib/types";
@@ -178,7 +178,11 @@ export default function EntrancePage() {
               <button
                 type="button"
                 disabled={!exam}
-                onClick={() => setStep("test")}
+                onClick={() => {
+                // Full screen has to start from the press itself (browsers allow nothing else).
+                enterTestFullScreen();
+                setStep("test");
+              }}
                 className="mt-6 w-full cursor-pointer rounded-btn bg-brand-red px-6 py-3.5 font-semibold text-white transition-colors duration-200 hover:bg-brand-red-dark disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Start test

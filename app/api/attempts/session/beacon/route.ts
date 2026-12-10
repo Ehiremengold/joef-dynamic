@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getTakerSession } from "@/lib/auth/session";
 import { getExam } from "@/lib/data/exams";
-import { getSession, isExpired, saveAnswers } from "@/lib/data/attemptSessions";
+import { awayFrom, getSession, isExpired, saveAnswers } from "@/lib/data/attemptSessions";
 import { canSit } from "@/lib/data/submit";
 
 /**
@@ -33,7 +33,7 @@ export async function POST(req: NextRequest) {
     // a beacon must never start a clock or overwrite answers after the bell.
     const session = await getSession(exam.id, taker);
     if (session && !isExpired(session, exam)) {
-      await saveAnswers(session.id, exam, body.answers);
+      await saveAnswers(session, exam, body.answers, awayFrom(session, body));
     }
     return new NextResponse(null, { status: 204 });
   } catch {

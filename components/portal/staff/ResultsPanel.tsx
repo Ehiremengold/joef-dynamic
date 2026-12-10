@@ -2,6 +2,14 @@
 
 import { useState } from "react";
 import { isAdmin, isSuperAdmin } from "@/lib/roles";
+import { timeTaken } from "@/lib/integrity";
+
+/** "Took 23 min 10 s" under the date; nothing for results from before it was recorded. */
+function TimeTaken({ startedAt, submittedAt }: { startedAt: string | null; submittedAt: string }) {
+  const took = timeTaken(startedAt, submittedAt);
+  return took ? <span className="block text-[13px] text-pewter">{took}</span> : null;
+}
+import LeftTheTest from "./LeftTheTest";
 import { CLASSES, type Attempt, type SignedInStaff } from "@/lib/types";
 import Pagination from "./Pagination";
 import { usePagedList } from "./usePagedList";
@@ -143,6 +151,8 @@ export default function ResultsPanel({
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-graphite">
                     {new Date(a.submittedAt).toLocaleString()}
+                    <TimeTaken startedAt={a.startedAt} submittedAt={a.submittedAt} />
+                    <LeftTheTest leftCount={a.leftCount} awaySeconds={a.awaySeconds} />
                   </td>
                   <td className="px-4 py-3">
                     <div className="flex gap-3 whitespace-nowrap">

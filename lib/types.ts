@@ -39,6 +39,9 @@ export type Exam = {
   closesAt: string | null;
   /** Students may see their answers and the correct ones (see 0020). */
   reviewOpen: boolean;
+  /** Each pupil gets the questions, and each question's options, in their own order (0024). */
+  shuffleQuestions: boolean;
+  shuffleOptions: boolean;
   createdBy: string | null;
   createdAt: string;
   questions: Question[];
@@ -65,6 +68,13 @@ export type Attempt = {
   score: number;
   total: number;
   submittedAt: string;
+  /**
+   * When the sitting started, and how often (and how long in all) the pupil
+   * left the test for another app or tab; null on results from before 0024.
+   */
+  startedAt: string | null;
+  leftCount: number | null;
+  awaySeconds: number | null;
   /** The questions as they were when it was submitted; null on results from before 0020. */
   questions: AttemptQuestion[] | null;
   /** On a student's own results: whether they may see their answers yet. */
@@ -95,7 +105,8 @@ export type AnswerReview = {
   score: number;
   total: number;
   submittedAt: string;
-  items: (AttemptQuestion & { chosen: number | null })[];
+  /** In the order the pupil saw them; `testNumber` is each question's number on the test itself. */
+  items: (AttemptQuestion & { chosen: number | null; testNumber: number })[];
   /**
    * "snapshot": the questions as they were when it was submitted. "current":
    * an older result, compared with the exam's questions as they are now,
@@ -115,6 +126,9 @@ export type AttemptSession = {
   startedAt: string;
   extraSeconds: number;
   lastSeenAt: string;
+  /** How often the pupil has left the test (another app or tab), and for how long in all. */
+  leftCount: number;
+  awaySeconds: number;
 };
 
 /** What a taker's browser needs to render (or resume) a test. */

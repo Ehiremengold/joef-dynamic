@@ -1,5 +1,6 @@
 import "server-only";
 import { serviceClient } from "@/lib/supabase/server";
+import { missingColumn } from "./missingColumn";
 import type { AttemptSession, Exam, TakerSession } from "@/lib/types";
 
 type Row = Record<string, unknown>;
@@ -21,6 +22,8 @@ function mapSession(r: Row): AttemptSession {
     startedAt: r.started_at as string,
     extraSeconds: (r.extra_seconds as number) ?? 0,
     lastSeenAt: r.last_seen_at as string,
+    leftCount: (r.left_count as number | null) ?? 0,
+    awaySeconds: (r.away_seconds as number | null) ?? 0,
   };
 }
 
@@ -97,20 +100,48 @@ export async function startOrResume(
   return mapSession(data);
 }
 
-/** Autosave. Answers are normalised against the exam so a stale tab can't grow the array. */
+/** How often, and how long in all, the pupil has left the test: as the browser reports it. */
+export type AwayReport = { leftCount: number; awaySeconds: number };
+
+/**
+ * What the browser reports about leaving the test, made safe: whole numbers,
+ * never lower than already recorded (so they only go up), and never more
+ * time away than the sitting has lasted.
+ */
+export function awayFrom(session: AttemptSession, body: unknown): AwayReport {
+  const b = (body ?? {}) as { leftCount?: unknown; awaySeconds?: unknown };
+  const whole = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0);
+  const lasted = Math.max(0, Math.floor((Date.now() - Date.parse(session.startedAt)) / 1000));
+  return {
+    leftCount: Math.max(session.leftCount, Math.min(whole(b.leftCount), 10_000)),
+    awaySeconds: Math.max(session.awaySeconds, Math.min(whole(b.awaySeconds), lasted)),
+  };
+}
+
+/**
+ * Autosave. Answers are normalised against the exam so a stale tab can't
+ * grow the array; the leaving counts only go up (see awayFrom).
+ */
 export async function saveAnswers(
-  sessionId: string,
+  session: AttemptSession,
   exam: Exam,
-  answers: unknown
+  answers: unknown,
+  away: AwayReport
 ): Promise<(number | null)[]> {
   const normalised = exam.questions.map((_, i) => {
     const a = Array.isArray(answers) ? answers[i] : null;
     return Number.isInteger(a) ? (a as number) : null;
   });
-  const { error } = await serviceClient()
+  const saved = { answers: normalised, last_seen_at: new Date().toISOString() };
+  let { error } = await serviceClient()
     .from("attempt_sessions")
-    .update({ answers: normalised, last_seen_at: new Date().toISOString() })
-    .eq("id", sessionId);
+    .update({ ...saved, left_count: away.leftCount, away_seconds: away.awaySeconds })
+    .eq("id", session.id);
+  // Before migration 0024 there is nowhere to keep the leaving counts: never
+  // lose a pupil's answers over that.
+  if (missingColumn(error, /left_count|away_seconds/)) {
+    ({ error } = await serviceClient().from("attempt_sessions").update(saved).eq("id", session.id));
+  }
   if (error) throw new Error(error.message);
   return normalised;
 }

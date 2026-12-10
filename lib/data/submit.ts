@@ -1,7 +1,7 @@
 import "server-only";
-import type { Attempt, Exam, TakerSession } from "@/lib/types";
+import type { Attempt, AttemptSession, Exam, TakerSession } from "@/lib/types";
 import { insertAttempt } from "@/lib/data/attempts";
-import { deleteSession } from "@/lib/data/attemptSessions";
+import { awayFrom, deleteSession, type AwayReport } from "@/lib/data/attemptSessions";
 import { toAttemptQuestion } from "@/lib/results";
 
 /** May this taker sit this exam at all? */
@@ -13,14 +13,19 @@ export function canSit(exam: Exam, taker: TakerSession): boolean {
 /**
  * Grade and record a finished sitting, then retire its in-progress session.
  * Marking always happens here, server-side, against the stored correct answers.
+ * The sitting's record goes with the result: when it started, and how often
+ * (and how long) the pupil left the test (`away`: what the browser last
+ * reported, through awayFrom, so it only ever goes up).
  */
 export async function finalizeAttempt(input: {
   exam: Exam;
   taker: TakerSession;
   answers: unknown;
-  sessionId?: string;
+  session?: AttemptSession | null;
+  away?: AwayReport | null;
 }): Promise<Attempt> {
-  const { exam, taker, answers, sessionId } = input;
+  const { exam, taker, answers, session } = input;
+  const away = input.away ?? (session ? awayFrom(session, null) : null);
 
   const marked: (number | null)[] = exam.questions.map((_, i) => {
     const a = Array.isArray(answers) ? answers[i] : null;
@@ -46,9 +51,12 @@ export async function finalizeAttempt(input: {
     total: exam.questions.length,
     // What was asked, as it was asked: the questions may be edited later.
     questions: exam.questions.map(toAttemptQuestion),
+    startedAt: session?.startedAt ?? null,
+    leftCount: away?.leftCount ?? null,
+    awaySeconds: away?.awaySeconds ?? null,
   });
 
-  if (sessionId) await deleteSession(sessionId);
+  if (session) await deleteSession(session.id);
   return attempt;
 }
 

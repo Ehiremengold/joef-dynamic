@@ -52,7 +52,8 @@ export async function GET(req: NextRequest, { params }: Params) {
 }
 
 /**
- * PUT /api/exams/:id — Partial: { title?, className?, durationMins?, active?, opensAt?, closesAt?, reviewOpen?, questions?, expectedQuestionIds? }.
+ * PUT /api/exams/:id — Partial: { title?, className?, durationMins?, active?, opensAt?, closesAt?, reviewOpen?,
+ *   shuffleQuestions?, shuffleOptions?, questions?, expectedQuestionIds? }.
  * Questions are validated and replaced wholesale; existing ones are sent back
  * with their id. expectedQuestionIds (the ids the screen showed) makes a save
  * from an out-of-date screen fail with 409 instead of overwriting newer
@@ -183,6 +184,8 @@ export async function PUT(req: NextRequest, { params }: Params) {
           : undefined,
       active: typeof body.active === "boolean" ? body.active : activeAfterScheduleChange(exam, opensAt),
       reviewOpen: typeof body.reviewOpen === "boolean" ? body.reviewOpen : undefined,
+      shuffleQuestions: typeof body.shuffleQuestions === "boolean" ? body.shuffleQuestions : undefined,
+      shuffleOptions: typeof body.shuffleOptions === "boolean" ? body.shuffleOptions : undefined,
     });
 
     const updated = await getExam(id);

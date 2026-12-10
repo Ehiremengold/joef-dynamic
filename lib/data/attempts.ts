@@ -1,5 +1,6 @@
 import "server-only";
 import { serviceClient } from "@/lib/supabase/server";
+import { missingColumn } from "./missingColumn";
 import type { Page } from "@/lib/paging";
 import type { Attempt, AttemptQuestion, ExamType, TakerType } from "@/lib/types";
 import { readPage } from "./paging";
@@ -22,6 +23,9 @@ function mapAttempt(r: Row): Attempt {
     score: r.score as number,
     total: r.total as number,
     submittedAt: r.submitted_at as string,
+    startedAt: (r.started_at as string | null) ?? null,
+    leftCount: (r.left_count as number | null) ?? null,
+    awaySeconds: (r.away_seconds as number | null) ?? null,
     questions: (r.questions as AttemptQuestion[] | null | undefined) ?? null,
   };
 }
@@ -30,8 +34,11 @@ function mapAttempt(r: Row): Attempt {
  * The columns a list of results needs: not the question copy (questions,
  * 0020), which carries the correct answers and is only read for a review.
  */
-const LIST_COLUMNS =
+const LIST_COLUMNS_BEFORE_0024 =
   "id, exam_id, exam_title, exam_type, taker_type, student_id, candidate_id, taker_name, class_name, year, answers, score, total, submitted_at";
+/** With the sitting's record (0024): when it started, and how often and how long the pupil left the test. */
+const LIST_COLUMNS = `${LIST_COLUMNS_BEFORE_0024}, started_at, left_count, away_seconds`;
+const SITTING_COLUMNS = /started_at|left_count|away_seconds/;
 
 export class DuplicateAttemptError extends Error {}
 
@@ -50,6 +57,10 @@ export async function insertAttempt(input: {
   total: number;
   /** The questions as they are now, kept with the result (0020). */
   questions: AttemptQuestion[];
+  /** From the sitting (0024): when it started, and how often and how long the pupil left the test. */
+  startedAt: string | null;
+  leftCount: number | null;
+  awaySeconds: number | null;
 }): Promise<Attempt> {
   const row = {
       exam_id: input.examId,
@@ -65,15 +76,21 @@ export async function insertAttempt(input: {
       score: input.score,
       total: input.total,
       questions: input.questions,
+      started_at: input.startedAt,
+      left_count: input.leftCount,
+      away_seconds: input.awaySeconds,
   };
   let { data, error } = await serviceClient().from("attempts").insert(row).select("*").single();
-  // Before migration 0020 there is nowhere to keep the questions: save the result without them
-  // rather than lose a student's test.
-  // PostgREST answers PGRST204 ("Could not find the 'questions' column"); Postgres itself 42703.
-  const code = (error as { code?: string } | null)?.code;
-  if (error && (code === "PGRST204" || code === "42703") && /questions/.test(error.message)) {
-    const { questions: _q, ...withoutQuestions } = row;
-    ({ data, error } = await serviceClient().from("attempts").insert(withoutQuestions).select("*").single());
+  // Before a migration there is nowhere to keep some of this: save the result
+  // without it rather than lose a student's test. Missing the sitting's
+  // record (0024) loses only that; missing the question copy (0020), that too.
+  if (missingColumn(error, /started_at|left_count|away_seconds/)) {
+    const { started_at: _s, left_count: _l, away_seconds: _a, ...without0024 } = row;
+    ({ data, error } = await serviceClient().from("attempts").insert(without0024).select("*").single());
+  }
+  if (missingColumn(error, /questions/)) {
+    const { questions: _q, started_at: _s, left_count: _l, away_seconds: _a, ...oldest } = row;
+    ({ data, error } = await serviceClient().from("attempts").insert(oldest).select("*").single());
   }
 
   if (error) {
@@ -100,8 +117,8 @@ export type AttemptFilter = {
  * The filtered, ordered attempts query; `count` adds the total a paged read
  * needs, and `withQuestions` the question copy (server-side use only).
  */
-function attemptsQuery(filter: AttemptFilter, count?: "exact", withQuestions = false) {
-  const columns: string = withQuestions ? "*" : LIST_COLUMNS;
+function attemptsQuery(filter: AttemptFilter, count?: "exact", withQuestions = false, listColumns = LIST_COLUMNS) {
+  const columns: string = withQuestions ? "*" : listColumns;
   let q = serviceClient().from("attempts").select(columns, { count });
 
   if (filter.studentId) q = q.eq("student_id", filter.studentId);
@@ -135,7 +152,11 @@ export async function hasAttempt(
 
 export async function listAttempts(filter: AttemptFilter, { withQuestions = false } = {}): Promise<Attempt[]> {
   // The column list is chosen at run time, so its row type can't be inferred.
-  const { data } = await attemptsQuery(filter, undefined, withQuestions).overrideTypes<Row[], { merge: false }>();
+  let { data, error } = await attemptsQuery(filter, undefined, withQuestions).overrideTypes<Row[], { merge: false }>();
+  // Before 0024: the list without the sitting's record, rather than an empty one.
+  if (missingColumn(error, SITTING_COLUMNS)) {
+    ({ data, error } = await attemptsQuery(filter, undefined, withQuestions, LIST_COLUMNS_BEFORE_0024).overrideTypes<Row[], { merge: false }>());
+  }
   return (data ?? []).map(mapAttempt);
 }
 
@@ -143,7 +164,16 @@ export async function listAttempts(filter: AttemptFilter, { withQuestions = fals
 export async function listAttemptsPage(filter: AttemptFilter, page: number): Promise<Page<Attempt>> {
   // No tests of their own: nothing to list (and an empty "in" list isn't a valid filter).
   if (filter.examIds?.size === 0) return { rows: [], total: 0 };
-  return readPage((from, to) => attemptsQuery(filter, "exact").range(from, to).overrideTypes<Row[], { merge: false }>(), page, mapAttempt);
+  return readPage(
+    async (from, to) => {
+      const first = await attemptsQuery(filter, "exact").range(from, to).overrideTypes<Row[], { merge: false }>();
+      // Before 0024: the page without the sitting's record, rather than an empty one.
+      if (!missingColumn(first.error, SITTING_COLUMNS)) return first;
+      return attemptsQuery(filter, "exact", false, LIST_COLUMNS_BEFORE_0024).range(from, to).overrideTypes<Row[], { merge: false }>();
+    },
+    page,
+    mapAttempt
+  );
 }
 
 /**

@@ -1,6 +1,7 @@
 import "server-only";
 import { serviceClient } from "@/lib/supabase/server";
 import { ConflictError } from "@/lib/api";
+import { missingColumn } from "./missingColumn";
 import { examStatus } from "@/lib/examSchedule";
 import type {
   ClassName,
@@ -34,6 +35,9 @@ function mapExam(r: Row, questions: Question[]): Exam {
     closesAt: (r.closes_at as string | null) ?? null,
     // Missing until migration 0020 is run: no reviewing until then.
     reviewOpen: (r.review_open as boolean | undefined) ?? false,
+    // Missing until migration 0024 is run: no shuffling until then.
+    shuffleQuestions: (r.shuffle_questions as boolean | undefined) ?? false,
+    shuffleOptions: (r.shuffle_options as boolean | undefined) ?? false,
     createdBy: (r.created_by as string | null) ?? null,
     createdAt: r.created_at as string,
     questions,
@@ -160,6 +164,9 @@ export async function updateExamMeta(
     opensAt?: string | null;
     closesAt?: string | null;
     reviewOpen?: boolean;
+    /** Each pupil gets the questions, and each question's options, in their own order. */
+    shuffleQuestions?: boolean;
+    shuffleOptions?: boolean;
   }
 ): Promise<void> {
   const row: Row = {};
@@ -170,11 +177,16 @@ export async function updateExamMeta(
   if (patch.opensAt !== undefined) row.opens_at = patch.opensAt;
   if (patch.closesAt !== undefined) row.closes_at = patch.closesAt;
   if (patch.reviewOpen !== undefined) row.review_open = patch.reviewOpen;
+  if (patch.shuffleQuestions !== undefined) row.shuffle_questions = patch.shuffleQuestions;
+  if (patch.shuffleOptions !== undefined) row.shuffle_options = patch.shuffleOptions;
   if (Object.keys(row).length === 0) return;
   const { error } = await serviceClient().from("exams").update(row).eq("id", id);
   if (error) {
     if (patch.reviewOpen !== undefined && /review_open/.test(error.message)) {
       throw new Error("Letting students see their answers needs database update 0020. Ask the developer to run it.");
+    }
+    if ((patch.shuffleQuestions !== undefined || patch.shuffleOptions !== undefined) && missingColumn(error, /shuffle_/)) {
+      throw new Error("Shuffling needs database update 0024. Ask the developer to run it.");
     }
     throw new Error(error.message);
   }

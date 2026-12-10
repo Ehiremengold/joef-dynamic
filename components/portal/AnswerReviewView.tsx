@@ -72,7 +72,11 @@ export default function AnswerReviewView({ review, answerLabel }: { review: Answ
             onlyMissed && outcomes[qi] === "right" ? null : (
               <li key={qi} className="rounded-card border border-smoke bg-white p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-[13px] font-semibold uppercase tracking-wide text-pewter">Question {qi + 1}</p>
+                  <p className="text-[13px] font-semibold uppercase tracking-wide text-pewter">
+                    Question {qi + 1}
+                    {/* Shuffled tests: where it sits on the test itself, for talking it through with the teacher. */}
+                    {q.testNumber !== qi + 1 && <span className="normal-case"> (question {q.testNumber} on the test)</span>}
+                  </p>
                   <span className={`rounded-btn px-2 py-0.5 text-[13px] font-semibold ${BADGE[outcomes[qi]].className}`}>{BADGE[outcomes[qi]].label}</span>
                 </div>
                 <p className="mt-1 whitespace-pre-line font-semibold">

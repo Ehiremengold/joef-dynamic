@@ -299,8 +299,9 @@ function examsTour(role: StaffRole): TourStep[] {
     },
     {
       target: "exam-details",
-      title: "Edit title, class & duration",
-      text: "The pencil changes the test's name, which class sits it, and how many minutes they get, without deleting it and typing the questions in again. Results already sat stay as they are.",
+      title: "Edit title, class, duration & shuffling",
+      // (The shuffle switches have their own step below, shown while this panel is open.)
+      text: "The pencil changes the test's name, which class sits it, and how many minutes they get, without deleting it and typing the questions in again. Results already sat stay as they are. It also turns shuffling on or off: each pupil gets the questions and the options in their own order, so classmates can't share answers. A test that refers to a passage or to other questions keeps its question order, and options like “All of the above” stay in place.",
     },
     {
       target: "exam-questions",
@@ -333,9 +334,19 @@ function examsTour(role: StaffRole): TourStep[] {
       text: "Set when the exam takes place, e.g. 12 Oct 2026 · 10:00 AM (Lagos time). Saving it is all you need: students see the test under “Coming up” straight away, and the Start button appears by itself at that time. Without a date and time, the switch alone decides.",
     },
     {
-      target: "exam-sittings",
+      target: "exam-shuffle",
+      title: "Shuffling",
+      text: "Give each pupil the questions, and (if you choose) each question's options, in their own order, so classmates can't share answers. Question shuffling is on for new tests; option shuffling is off unless you turn it on. Marking is the same either way. A test that refers to a passage, a diagram or other questions keeps its question order, and options like “All of the above” stay in place.",
+    },
+    {
+      target: "sitting-left",
+      title: "Left the test",
+      text: "In red: how often a pupil left the test (another app or tab, leaving full screen, or a locked phone) and for how long in all. “Stayed on the test” means they never left. It isn't proof on its own: a power cut or a call can cause it, so ask before deciding.",
+    },
+    {
+            target: "exam-sittings",
       title: "Sittings",
-      text: "Who is taking the test right now, with their time left and how many they've answered. If someone lost time to a power cut, give them +5 or +10 minutes. Below that is everyone who has finished, with their score. The exam's owner can press “Allow retake”, which deletes that score so the student can sit it again.",
+      text: "Who is taking the test right now, with their time left and how many they've answered. In red: if they have left the test (another app or tab, or a locked phone), how often and for how long. If someone lost time to a power cut, give them +5 or +10 minutes. Below that is everyone who has finished, with their score. The exam's owner can press “Allow retake”, which deletes that score so the student can sit it again.",
     },
     {
       target: "exam-results",
@@ -375,7 +386,7 @@ function resultsTour(role: StaffRole): TourStep[] {
     {
       target: "results-table",
       title: "Every score",
-      text: "Each row is one test someone sat: the test, their class, the year, the score and percentage, and when they submitted. Use the page numbers below the table to see more.",
+      text: "Each row is one test someone sat: the test, their class, the year, the score and percentage, and when they submitted, with how long they took and whether they left the test (another app or tab) and for how long. Use the page numbers below the table to see more.",
     },
     {
       target: "results-answers",
@@ -817,6 +828,21 @@ export function staffTabTour(tab: StaffTab, role: StaffRole): TourStep[] {
 
 /** Inside a test, from its "How this test works" button (never by itself: the clock is running). */
 export const TEST_TOUR: TourStep[] = [
+  {
+    target: "test-rules",
+    title: "The rules",
+    text: "Copying the questions is turned off. The test runs in full screen where your device allows it (not on iPhones). Leaving the test (another app or tab, leaving full screen, or locking your phone) is recorded with how long you were away, and your teacher sees it. Your questions and options may be in a different order from your classmates'.",
+  },
+  {
+    target: "test-fullscreen",
+    title: "Back to full screen",
+    text: "You left full screen, so the questions are hidden and it was recorded. Press the button to carry on. The clock keeps running.",
+  },
+  {
+    target: "test-left",
+    title: "You left the test",
+    text: "How many times you have left this test. Your teacher sees this, with how long you were away. Stay on this page until you submit.",
+  },
   {
     target: "test-timer",
     title: "Time left",

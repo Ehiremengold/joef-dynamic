@@ -41,6 +41,8 @@ export async function GET(_req: NextRequest, { params }: Params) {
         secondsLeft: secondsLeft(s, exam),
         extraMins: Math.round(s.extraSeconds / 60),
         lastSeenAt: s.lastSeenAt,
+        leftCount: s.leftCount,
+        awaySeconds: s.awaySeconds,
       })),
       submitted: submitted.map((a) => ({
         id: a.id,
@@ -48,6 +50,9 @@ export async function GET(_req: NextRequest, { params }: Params) {
         score: a.score,
         total: a.total,
         submittedAt: a.submittedAt,
+        startedAt: a.startedAt,
+        leftCount: a.leftCount,
+        awaySeconds: a.awaySeconds,
       })),
     });
   } catch (e) {

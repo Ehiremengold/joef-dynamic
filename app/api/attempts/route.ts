@@ -6,7 +6,7 @@ import { getTakerSession } from "@/lib/auth/session";
 import { getExam, isOpen, listExamsByIds } from "@/lib/data/exams";
 import { studentMayReview } from "@/lib/data/review";
 import { DuplicateAttemptError, listAttempts, listAttemptsPage } from "@/lib/data/attempts";
-import { getSession, isExpired } from "@/lib/data/attemptSessions";
+import { awayFrom, getSession, isExpired } from "@/lib/data/attemptSessions";
 import { canSit, finalizeAttempt, submittedResult } from "@/lib/data/submit";
 import type { ExamType } from "@/lib/types";
 
@@ -105,7 +105,9 @@ export async function POST(req: NextRequest) {
         exam,
         taker,
         answers,
-        sessionId: session?.id,
+        session,
+        // What the browser counted since its last save: how often, and how long, the pupil left the test.
+        away: session ? awayFrom(session, body) : null,
       });
       return NextResponse.json(
         { attempt: submittedResult(attempt) },
