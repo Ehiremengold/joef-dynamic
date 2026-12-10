@@ -19,11 +19,13 @@ async function assertCanEditStudent(studentClassId: string | null) {
   throw new AuthError("Only an admin or this student's class teacher may do that", 403);
 }
 
-/** GET /api/students/:id/subject-exemptions — subjects this student isn't taking. */
+/** GET /api/students/:id/subject-exemptions — subjects this student isn't taking. Admins and their class teacher. */
 export async function GET(_req: Request, { params }: Params) {
   try {
-    await requireStaff();
     const { id } = await params;
+    const student = await getStudentById(id);
+    if (!student) return NextResponse.json({ error: "Student not found" }, { status: 404 });
+    await assertCanEditStudent(student.classId);
     const subjectIds = await listStudentExemptions(id);
     return NextResponse.json({ subjectIds });
   } catch (e) {

@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
+import { maySetTestFor, mayOpenExam } from "@/lib/access";
 import { errorResponse } from "@/lib/api";
-import { currentStaff, requireStaff } from "@/lib/auth/staff";
+import { AuthError, currentStaff, requireStaff } from "@/lib/auth/staff";
 import { getTakerSession } from "@/lib/auth/session";
-import { CLASSES, type ExamType } from "@/lib/types";
+import { CLASSES, type ClassName, type ExamType } from "@/lib/types";
 import {
   createExam,
   isOpen,
@@ -28,7 +29,8 @@ export async function GET(req: NextRequest) {
     const staff = await currentStaff();
     if (staff) {
       const exams = await listExams({ type, className });
-      return NextResponse.json({ exams });
+      // A teacher sees the tests they made; other teachers' questions and answers stay hidden.
+      return NextResponse.json({ exams: exams.filter((e) => mayOpenExam(staff, e)) });
     }
 
     const taker = await getTakerSession();
@@ -64,7 +66,10 @@ export async function GET(req: NextRequest) {
   }
 }
 
-/** POST /api/exams — staff create an exam (starts hidden, no questions). */
+/**
+ * POST /api/exams — create an exam (starts hidden, no questions): an admin,
+ * any; a teacher, a class test for a class they teach in (lib/access).
+ */
 export async function POST(req: NextRequest) {
   try {
     const staff = await requireStaff();
@@ -77,6 +82,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { error: "A valid class is required for class tests" },
         { status: 400 }
+      );
+    }
+    const level = type === "class" ? (body.className as ClassName) : null;
+    if (!(await maySetTestFor(staff, type, level))) {
+      throw new AuthError(
+        type === "entrance"
+          ? "Only an admin can set the common entrance test"
+          : `You can only set tests for classes you teach. Ask an admin to make you a class or subject teacher in ${level}.`,
+        403
       );
     }
     const exam = await createExam({

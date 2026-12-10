@@ -7,8 +7,8 @@ import { formatExamTime, isoToLagosInput, lagosInputToIso } from "@/lib/lagosTim
 import { examStatus, nextStatusChange, opensLater, type ExamStatus } from "@/lib/examSchedule";
 import { pageCount, pageRange } from "@/lib/paging";
 import { parseQuestions } from "@/lib/questionParser";
-import { examAccess, isAdmin, type ExamAccess } from "@/lib/roles";
-import { CLASSES, type Class, type Exam, type SignedInStaff } from "@/lib/types";
+import { examAccess, isAdmin, teachesIn, type ExamAccess } from "@/lib/roles";
+import { CLASSES, type Class, type ClassName, type Exam, type SignedInStaff } from "@/lib/types";
 import { useConfirm } from "./useConfirm";
 import EntranceAccess from "./EntranceAccess";
 import SendToScoresDialog from "./SendToScoresDialog";
@@ -103,9 +103,11 @@ export default function ExamsPanel({
   const [filters, setFilters] = useState<{ query: string; group: string; status: ExamStatus | "" }>({ query: "", group: "", status: "" });
   const [chosenPage, setPage] = useState(1);
   const [batchSending, setBatchSending] = useState(false);
-  // Who may send marks: an admin for every class, a class teacher for their own (as the server checks).
+  // Who may send marks: an admin for every class; a teacher for the classes they teach in
+  // (the server then allows only the subjects they mark there).
   const classes = useApi<{ classes: Class[] }>("/api/classes", onUnauthorized).data?.classes ?? [];
-  const sendLevels = isAdmin(me.role) ? CLASSES : CLASSES.filter((l) => classes.some((c) => c.level === l && c.classTeacherId === me.id));
+  // The same levels a teacher may set tests for (as the server checks).
+  const sendLevels = isAdmin(me.role) ? CLASSES : CLASSES.filter((l) => classes.some((c) => c.level === l && teachesIn(me, c)));
   const classTests = exams.filter((e) => e.type === "class" && sendLevels.some((l) => l === e.className));
   // A new filter starts again from page one.
   const setFilter = (patch: Partial<typeof filters>) => {
@@ -135,7 +137,7 @@ export default function ExamsPanel({
     <div className="space-y-8">
       <EntranceAccess onUnauthorized={onUnauthorized} />
       <div className="grid gap-8 lg:grid-cols-[380px_1fr]">
-        <CreateExam authFetch={authFetch} onCreated={reload} />
+        <CreateExam authFetch={authFetch} onCreated={reload} levels={sendLevels} entrance={isAdmin(me.role)} />
       <div className="min-w-0">
         <h2 className="font-display text-xl font-bold tracking-tight">All exams</h2>
         {error && <p className="mt-3 text-sm font-semibold text-brand-red">{error}</p>}
@@ -229,6 +231,7 @@ export default function ExamsPanel({
                   <ExamCard key={exam.id} exam={exam} now={now} authFetch={authFetch} onChanged={reload}
                   access={examAccess(me, exam)}
                   draftOf={{ staffId: me.id, examId: exam.id }}
+                  levels={sendLevels}
                   hasDraft={drafted.has(exam.id)}
                   onRequested={() => invalidate("/api/deletion-requests")}
                   onUnauthorized={onUnauthorized}
@@ -248,13 +251,20 @@ export default function ExamsPanel({
 function CreateExam({
   authFetch,
   onCreated,
+  levels,
+  entrance,
 }: {
   authFetch: AuthFetch;
   onCreated: () => void;
+  /** The classes this person may set tests for: those they teach in (every class for an admin). */
+  levels: readonly ClassName[];
+  /** Whether they may set the common entrance test (admins). */
+  entrance: boolean;
 }) {
   const [title, setTitle] = useState("");
   const [type, setType] = useState<"entrance" | "class">("class");
-  const [className, setClassName] = useState("JS1");
+  const [chosenClass, setClassName] = useState<string>("");
+  const className = levels.includes(chosenClass as ClassName) ? chosenClass : levels[0] ?? "";
   const [durationMins, setDurationMins] = useState(30);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -301,7 +311,7 @@ function CreateExam({
         className="mt-2 w-full cursor-pointer rounded-btn border border-smoke bg-white px-3 py-2.5 text-sm outline-none focus:border-brand-navy"
       >
         <option value="class">Class test (CBT)</option>
-        <option value="entrance">Common entrance</option>
+        {entrance && <option value="entrance">Common entrance</option>}
       </select>
 
       {type === "class" && (
@@ -313,10 +323,15 @@ function CreateExam({
             onChange={(e) => setClassName(e.target.value)}
             className="mt-2 w-full cursor-pointer rounded-btn border border-smoke bg-white px-3 py-2.5 text-sm outline-none focus:border-brand-navy"
           >
-            {CLASSES.map((c) => (
+            {levels.map((c) => (
               <option key={c} value={c}>{c}</option>
             ))}
           </select>
+          {levels.length === 0 && (
+            <p className="mt-2 text-[13px] text-pewter">
+              You can set tests once an admin makes you a class or subject teacher under Classes.
+            </p>
+          )}
         </>
       )}
 
@@ -337,7 +352,7 @@ function CreateExam({
 
       <button
         type="submit"
-        disabled={busy || !title.trim()}
+        disabled={busy || !title.trim() || (type === "class" && !className)}
         className="mt-5 w-full cursor-pointer rounded-btn bg-brand-red px-6 py-3 font-semibold text-white transition-colors duration-200 hover:bg-brand-red-dark disabled:cursor-not-allowed disabled:opacity-50"
       >
         {busy ? "Creating…" : "Create exam"}
@@ -357,6 +372,7 @@ function ExamCard({
   access,
   draftOf,
   hasDraft,
+  levels,
   onRequested,
   onUnauthorized,
 }: {
@@ -370,6 +386,8 @@ function ExamCard({
   draftOf: DraftOf;
   /** Whether they have questions for this test not added or saved yet. */
   hasDraft: boolean;
+  /** The classes this person may move the test to. */
+  levels: readonly ClassName[];
   onRequested: () => void;
   onUnauthorized: () => void;
 }) {
@@ -580,7 +598,7 @@ function ExamCard({
         <ScheduleEditor exam={exam} busy={busy} canEdit={access !== "view"} onSave={update} />
       )}
       {panel === "details" && (
-        <DetailsEditor exam={exam} busy={busy} onSave={update} onDone={() => setPanel("none")} />
+        <DetailsEditor exam={exam} busy={busy} levels={levels} onSave={update} onDone={() => setPanel("none")} />
       )}
     </div>
   );
@@ -642,11 +660,14 @@ function ScheduleStatus({ exam, now }: { exam: Exam; now: number }) {
 function DetailsEditor({
   exam,
   busy,
+  levels,
   onSave,
   onDone,
 }: {
   exam: Exam;
   busy: boolean;
+  /** The classes the test may move to: those this person teaches in (and where it is now). */
+  levels: readonly ClassName[];
   onSave: (patch: Record<string, unknown>) => Promise<Exam | null>;
   onDone: () => void;
 }) {
@@ -681,7 +702,7 @@ function DetailsEditor({
           <label className="text-[13px] font-semibold">
             Class
             <select value={className} onChange={(e) => setClassName(e.target.value as typeof className)} className={`${FIELD} cursor-pointer`}>
-              {CLASSES.map((c) => (
+              {CLASSES.filter((c) => levels.includes(c) || c === exam.className).map((c) => (
                 <option key={c} value={c}>{c}</option>
               ))}
             </select>

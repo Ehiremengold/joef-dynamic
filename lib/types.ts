@@ -181,6 +181,8 @@ export type Class = {
   arm: string | null;
   classTeacherId: string | null;
   classTeacherName?: string | null;
+  /** Everyone assigned to teach one of the class's subjects. */
+  subjectTeacherIds: string[];
   createdAt: string;
 };
 
@@ -198,6 +200,9 @@ export type ClassSubject = {
   subjectId: string;
   subjectName?: string;
   department?: Department | null;
+  /** Who teaches it in this class: enters its term scores. Null until an admin assigns one. */
+  teacherId: string | null;
+  teacherName: string | null;
 };
 
 export type StudentSubjectExemption = {
@@ -224,6 +229,8 @@ export type Term = {
   isCurrent: boolean;
   /** Printed on the term's report sheets, e.g. "2026-09-14". */
   nextTermBegins: string | null;
+  /** Whether pupils can see this term's report sheet when they sign in. */
+  resultsReleased: boolean;
   createdAt: string;
 };
 
@@ -276,6 +283,11 @@ export const EXAM_MAX = 60;
 export type SubjectProgress = {
   subjectId: string;
   name: string;
+  /** The subject teacher, if one is assigned. */
+  teacherId: string | null;
+  teacherName: string | null;
+  /** Whether the person asking may change its marks (a class teacher reads every subject of their class). */
+  editable: boolean;
   entered: number;
   /** Students in the class who take it (those exempt don't count). */
   taking: number;
@@ -293,6 +305,9 @@ export type ScoreRow = {
 };
 
 /** One student's results for one term, as printed on their report sheet. */
+/** A term whose report sheet a pupil may see (released), as their results page lists it. */
+export type ReleasedReport = Pick<ReportSheet, "termId" | "termName" | "sessionId" | "sessionName">;
+
 export type ReportSheet = {
   termId: string;
   sessionId: string;

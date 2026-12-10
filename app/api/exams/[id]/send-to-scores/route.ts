@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { ConflictError, errorResponse } from "@/lib/api";
 import { AuthError, requireStaff } from "@/lib/auth/staff";
 import { applyCbtTransfer, planCbtTransfer, type ScorePart } from "@/lib/data/cbtTransfer";
-import { listClasses } from "@/lib/data/classes";
+import { listClasses, subjectTeachersByClass } from "@/lib/data/classes";
+import { mayMarkSubject, requireExamAccess } from "@/lib/access";
 import { getExam } from "@/lib/data/exams";
 import { listSubjects } from "@/lib/data/subjects";
 import { getTermById } from "@/lib/data/terms";
@@ -13,9 +14,10 @@ type Options = { termId: string; subjectId: string; part: ScorePart; overwrite: 
 
 /**
  * Who may put this exam's results on the term sheet, and what it would do.
- * The same rules as entering term scores: a class teacher, for students in
- * their own classes (the class they sat in that term); an admin, for anyone.
- * Either, for any term.
+ * The same rules as entering term scores (lib/access): for each class, the
+ * chosen subject's teacher there, or the class teacher while it has none;
+ * an admin, for anyone. A teacher sends only tests they made. Students
+ * count in the class they sat in that term. Any term.
  */
 async function prepare(examId: string, o: Options) {
   const staff = await requireStaff();
@@ -25,7 +27,8 @@ async function prepare(examId: string, o: Options) {
     listClasses(),
     listSubjects(),
   ]);
-  if (!exam) throw new AuthError("Exam not found", 404);
+  // Someone else's test reads as missing (a teacher sends only their own).
+  requireExamAccess(staff, exam);
   if (exam.type !== "class") throw new AuthError("Only class tests go on term scores", 400);
   if (!term) throw new AuthError("Choose a term", 400);
   const subject = subjects.find((s) => s.id === o.subjectId);
@@ -33,9 +36,15 @@ async function prepare(examId: string, o: Options) {
   if (o.part !== "ca" && o.part !== "exam") throw new AuthError("Choose CA or exam", 400);
 
   const admin = isAdmin(staff.role);
-  const mine = new Set(classes.filter((c) => c.classTeacherId === staff.id).map((c) => c.id));
+  const teacherIn = await subjectTeachersByClass(subject.id);
+  const mine = new Set(
+    classes.filter((c) => teacherIn.has(c.id) && mayMarkSubject(staff, c, teacherIn.get(c.id) ?? null)).map((c) => c.id)
+  );
   if (!admin && mine.size === 0) {
-    throw new AuthError("Only an admin or a class teacher can put marks on term scores", 403);
+    throw new AuthError(
+      `You can only send marks for subjects you teach. ${subject.name} isn't one of yours in any class (a class teacher can send it only while it has no subject teacher).`,
+      403
+    );
   }
   // Exams have no subject of their own, so catch the likely slip: a title
   // naming one subject sent into another.

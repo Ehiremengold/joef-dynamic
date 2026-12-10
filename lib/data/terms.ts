@@ -22,6 +22,7 @@ function mapTerm(r: Row): Term {
     name: r.name as Term["name"],
     isCurrent: r.is_current as boolean,
     nextTermBegins: (r.next_term_begins as string | null) ?? null,
+    resultsReleased: (r.results_released as boolean | null) ?? false,
     createdAt: r.created_at as string,
   };
 }
@@ -124,6 +125,12 @@ export async function setNextTermBegins(id: string, date: string | null): Promis
   if (error) throw new Error(error.message);
 }
 
+/** Let pupils see this term's report sheet (or stop them). */
+export async function setResultsReleased(id: string, released: boolean): Promise<void> {
+  const { error } = await serviceClient().from("terms").update({ results_released: released }).eq("id", id);
+  if (error) throw new Error(error.message);
+}
+
 export async function getCurrentTerm(): Promise<Term | null> {
   const { data } = await serviceClient()
     .from("terms")
@@ -140,4 +147,11 @@ export async function getTermById(id: string): Promise<Term | null> {
     .eq("id", id)
     .maybeSingle();
   return data ? mapTerm(data) : null;
+}
+
+/** The terms whose results an admin has released to pupils. */
+export async function releasedTermIds(): Promise<Set<string>> {
+  const { data, error } = await serviceClient().from("terms").select("id").eq("results_released", true);
+  if (error) throw new Error(error.message);
+  return new Set((data ?? []).map((r) => r.id as string));
 }

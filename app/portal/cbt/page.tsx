@@ -12,7 +12,7 @@ import AnswerReviewLoader from "@/components/portal/AnswerReviewLoader";
 import GuideTour from "@/components/portal/GuideTour";
 import { STUDENT_AREA_TOUR, STUDENT_SIGNIN_TOUR } from "@/lib/tours";
 import { percent } from "@/lib/results";
-import type { Attempt, ClassName, PublicExam } from "@/lib/types";
+import { TERMS_IN_ORDER, type Attempt, type ClassName, type PublicExam, type ReleasedReport } from "@/lib/types";
 
 /** A test with a date and time that hasn't arrived yet. */
 type Upcoming = { id: string; title: string; durationMins: number; opensAt: string; questionCount: number };
@@ -68,7 +68,7 @@ export default function CbtPage() {
                 {!loading && (
                   <div className="flex flex-wrap gap-2">
                     {me ? (
-                      <GuideTour id="student-area-v3" steps={STUDENT_AREA_TOUR} />
+                      <GuideTour id="student-area-v4" steps={STUDENT_AREA_TOUR} />
                     ) : (
                       <GuideTour id="student-signin-v1" steps={STUDENT_SIGNIN_TOUR} />
                     )}
@@ -362,7 +362,9 @@ function MyResults() {
   }
 
   return (
-    <div data-tour="student-results" className="mx-auto max-w-[760px] overflow-x-auto rounded-card border border-smoke bg-white">
+    <div className="mx-auto max-w-[760px] space-y-6">
+    <MyReportCards />
+    <div data-tour="student-results" className="overflow-x-auto rounded-card border border-smoke bg-white">
       {loading ? (
         <p className="p-6 text-sm text-graphite">Loading your results…</p>
       ) : attempts.length === 0 ? (
@@ -410,5 +412,62 @@ function MyResults() {
         </table>
       )}
     </div>
+    </div>
   );
 }
+
+/**
+ * The pupil's term report sheets and session reports, once the school has
+ * released each term's results (parents check them with the child's login).
+ * View opens the PDF in a new tab to print or save; Download saves it.
+ */
+function MyReportCards() {
+  const reportsQ = useApi<{ reports: ReleasedReport[] }>("/api/my/reports");
+  const reports = reportsQ.data?.reports ?? [];
+  // Newest session first, its terms in order.
+  const sessions = [...new Set(reports.map((r) => r.sessionName))].sort().reverse();
+  const link =
+    "cursor-pointer whitespace-nowrap rounded-btn border border-brand-navy px-3 py-1.5 text-[13px] font-semibold text-brand-navy hover:bg-brand-navy hover:text-white";
+  const Links = ({ href }: { href: string }) => (
+    <span className="flex gap-2">
+      <a href={`${href}&view=1`} target="_blank" rel="noopener noreferrer" className={link}>View</a>
+      <a href={href} target="_blank" rel="noopener noreferrer" className={link}>Download</a>
+    </span>
+  );
+  return (
+    <section data-tour="student-reports" className="rounded-card border border-smoke bg-white p-5">
+      <h2 className="font-display text-lg font-bold tracking-tight">My report cards</h2>
+      {reportsQ.isPending ? null : reports.length === 0 ? (
+        <p className="mt-2 text-sm text-graphite">
+          No report cards yet. They show here once the school releases each term&rsquo;s results.
+        </p>
+      ) : (
+        <div className="mt-3 space-y-4">
+          {sessions.map((name) => {
+            const terms = reports
+              .filter((r) => r.sessionName === name)
+              .sort((a, b) => TERMS_IN_ORDER.indexOf(a.termName) - TERMS_IN_ORDER.indexOf(b.termName));
+            return (
+              <div key={name}>
+                <p className="text-sm font-semibold text-pewter">{name} session</p>
+                <ul className="mt-2 divide-y divide-smoke rounded-btn border border-smoke">
+                  {terms.map((r) => (
+                    <li key={r.termId} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
+                      <span className="font-semibold">{r.termName} report sheet</span>
+                      <Links href={`/api/my/report-sheet?termId=${r.termId}`} />
+                    </li>
+                  ))}
+                  <li className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
+                    <span className="font-semibold">Session report ({terms.length} of 3 terms)</span>
+                    <Links href={`/api/my/session-report?sessionId=${terms[0].sessionId}`} />
+                  </li>
+                </ul>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+

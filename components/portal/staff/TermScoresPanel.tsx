@@ -5,7 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { classLabel } from "@/lib/classes";
 import { ApiError, apiKey, EDITABLE, sendJson, useApi } from "@/lib/client/api";
 import { gradeFor } from "@/lib/grades";
-import { isAdmin } from "@/lib/roles";
+import { isAdmin, teachesIn } from "@/lib/roles";
 import type { Class, ScoreRow, SignedInStaff, SubjectProgress, Term } from "@/lib/types";
 import { useConfirm } from "./useConfirm";
 
@@ -52,7 +52,8 @@ export default function TermScoresPanel({ me, onUnauthorized }: { me: SignedInSt
   const inputs = useRef(new Map<string, HTMLInputElement>());
 
   const terms = termsQ.data?.terms ?? [];
-  const classes = (classesQ.data?.classes ?? []).filter((c) => isAdmin(me.role) || c.classTeacherId === me.id);
+  // A teacher's classes: as class teacher, or teaching one of its subjects (the server lists only the subjects they may mark).
+  const classes = (classesQ.data?.classes ?? []).filter((c) => isAdmin(me.role) || teachesIn(me, c));
   const termId = chosenTerm || terms.find((t) => t.isCurrent)?.id || terms[terms.length - 1]?.id || "";
   // A teacher who is also an admin starts on their own class.
   const classId = chosenClass || classes.find((c) => c.classTeacherId === me.id)?.id || classes[0]?.id || "";
@@ -60,8 +61,12 @@ export default function TermScoresPanel({ me, onUnauthorized }: { me: SignedInSt
   const progressUrl = termId && classId ? `/api/classes/${classId}/scores?termId=${termId}` : null;
   const progressQ = useApi<Progress>(progressUrl, onUnauthorized, EDITABLE);
   const subjects = progressQ.data?.subjects ?? [];
-  const subjectId = subjects.some((s) => s.subjectId === chosenSubject) ? chosenSubject : subjects[0]?.subjectId ?? "";
+  // Opens on a subject this person marks, if any (a class teacher also reads the others).
+  const subjectId = subjects.some((s) => s.subjectId === chosenSubject)
+    ? chosenSubject
+    : (subjects.find((s) => s.editable) ?? subjects[0])?.subjectId ?? "";
   const subject = subjects.find((s) => s.subjectId === subjectId);
+  const readOnly = !!subject && !subject.editable;
 
   const sheetUrl = progressUrl && subjectId ? `${progressUrl}&subjectId=${subjectId}` : null;
   const sheetQ = useApi<Sheet>(sheetUrl, onUnauthorized, EDITABLE);
@@ -200,7 +205,7 @@ export default function TermScoresPanel({ me, onUnauthorized }: { me: SignedInSt
         <p className="text-sm text-graphite">
           {isAdmin(me.role)
             ? "No classes yet, add one under the Classes tab."
-            : "You are not the class teacher of any class yet. Ask an admin to assign you under Classes."}
+            : "You don't teach any class yet. Ask an admin to make you a class teacher or a subject teacher under Classes."}
         </p>
       ) : terms.length === 0 ? (
         <p className="text-sm text-graphite">No terms set up yet. An admin can add one under Sessions &amp; terms.</p>
@@ -244,7 +249,9 @@ export default function TermScoresPanel({ me, onUnauthorized }: { me: SignedInSt
             <p className="text-sm text-graphite">Loading…</p>
           ) : subjects.length === 0 ? (
             <p className="text-sm text-graphite">
-              This class has no subjects yet. {isAdmin(me.role) ? "Add them under Classes → Subjects." : "Ask an admin to add them under Classes."}
+              {isAdmin(me.role)
+                ? "This class has no subjects yet. Add them under Classes → Subjects."
+                : "None of this class's subjects are yours to mark. Each subject's teacher enters its scores (the class teacher, while it has none). Ask an admin under Classes if that's wrong."}
             </p>
           ) : (
             <>
@@ -266,6 +273,7 @@ export default function TermScoresPanel({ me, onUnauthorized }: { me: SignedInSt
                       <span className={s.subjectId === subjectId ? "text-white/75" : done ? "text-brand-green" : "text-pewter"}>
                         {s.entered}/{s.taking}
                       </span>
+                      {!s.editable && <span className={s.subjectId === subjectId ? "text-white/75" : "text-pewter"}> · read only</span>}
                     </button>
                   );
                 })}
@@ -275,6 +283,12 @@ export default function TermScoresPanel({ me, onUnauthorized }: { me: SignedInSt
                 <p className="text-sm font-semibold text-brand-red" role="alert">{error || sheetQ.error?.message}</p>
               )}
               {notice && <p className="text-sm font-semibold text-brand-green">{notice}</p>}
+              {readOnly && (
+                <p data-tour="scores-readonly" className="rounded-btn bg-mist px-4 py-3 text-sm text-ink">
+                  Read only. {subject?.teacherName ?? "This subject's teacher"} enters the {subject?.name} marks for this class; you can
+                  see them as class teacher.
+                </p>
+              )}
 
               <div data-tour="scores-table" className="min-w-0 overflow-x-auto rounded-card border border-smoke bg-white">
                 {sheetQ.isPending ? (
@@ -330,7 +344,7 @@ export default function TermScoresPanel({ me, onUnauthorized }: { me: SignedInSt
                                     inputMode="decimal"
                                     aria-label={`${f === "ca" ? "CA" : "Exam"} for ${r.fullName}`}
                                     aria-invalid={bad}
-                                    disabled={r.exempt}
+                                    disabled={r.exempt || readOnly}
                                     value={r.exempt ? "" : text(r, f)}
                                     onChange={(e) => setText(r.studentId, f, e.target.value)}
                                     onKeyDown={(e) => onKeyDown(e, r, f)}
@@ -352,7 +366,7 @@ export default function TermScoresPanel({ me, onUnauthorized }: { me: SignedInSt
                 )}
               </div>
 
-              {rows.length > 0 && (
+              {rows.length > 0 && !readOnly && (
                 <div className="flex flex-wrap items-center gap-3">
                   <button
                     type="button"

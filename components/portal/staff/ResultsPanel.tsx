@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { isSuperAdmin } from "@/lib/roles";
+import { isAdmin, isSuperAdmin } from "@/lib/roles";
 import { CLASSES, type Attempt, type SignedInStaff } from "@/lib/types";
 import Pagination from "./Pagination";
 import { usePagedList } from "./usePagedList";
@@ -163,7 +163,8 @@ export default function ResultsPanel({
                       >
                         Slip
                       </a>
-                      {a.takerType === "student" && a.studentId && (
+                      {/* A pupil's whole record: admins here; a class teacher has it in the Students tab. */}
+                      {isAdmin(me.role) && a.takerType === "student" && a.studentId && (
                         <a
                           data-tour="results-transcript"
                           href={`/api/students/${a.studentId}/transcript`}

@@ -89,6 +89,7 @@ export async function insertAttempt(input: {
 export type AttemptFilter = {
   studentId?: string; // scope to one student (their own results)
   examId?: string; // scope to one exam (class mark sheet)
+  examIds?: Set<string>; // only these exams' results (a teacher's own tests)
   name?: string; // staff free-text search
   className?: string;
   year?: string;
@@ -105,6 +106,7 @@ function attemptsQuery(filter: AttemptFilter, count?: "exact", withQuestions = f
 
   if (filter.studentId) q = q.eq("student_id", filter.studentId);
   if (filter.examId) q = q.eq("exam_id", filter.examId);
+  if (filter.examIds) q = q.in("exam_id", [...filter.examIds]);
   if (filter.name) q = q.ilike("taker_name", `%${filter.name}%`);
   if (filter.className) q = q.eq("class_name", filter.className);
   if (filter.year) q = q.eq("year", filter.year);
@@ -139,6 +141,8 @@ export async function listAttempts(filter: AttemptFilter, { withQuestions = fals
 
 /** One page of results, newest first. */
 export async function listAttemptsPage(filter: AttemptFilter, page: number): Promise<Page<Attempt>> {
+  // No tests of their own: nothing to list (and an empty "in" list isn't a valid filter).
+  if (filter.examIds?.size === 0) return { rows: [], total: 0 };
   return readPage((from, to) => attemptsQuery(filter, "exact").range(from, to).overrideTypes<Row[], { merge: false }>(), page, mapAttempt);
 }
 

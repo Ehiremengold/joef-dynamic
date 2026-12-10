@@ -193,10 +193,11 @@ function useTab(): [Tab, (t: Tab) => void] {
   return [tab, setTab];
 }
 
-const ADMIN_TABS: Tab[] = ["classes", "sessions", "team", "approvals"];
+// Promotion too: the school decides who moves up, not each class teacher.
+const ADMIN_TABS: Tab[] = ["classes", "sessions", "promotion", "team", "approvals"];
 
 // Bump a tab's number when its tour changes enough that everyone should see it again.
-const TAB_TOUR_VERSION: Partial<Record<Tab, number>> = { students: 8, exams: 9, team: 4, scores: 2, results: 2, reports: 2 };
+const TAB_TOUR_VERSION: Partial<Record<Tab, number>> = { students: 9, exams: 10, team: 4, scores: 3, results: 2, reports: 2, classes: 2, sessions: 2 };
 
 const TABS: [Tab, string][] = [
   ["exams", "Exams & questions"],

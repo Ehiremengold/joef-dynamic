@@ -7,6 +7,13 @@ import { AnimatePresence, motion } from "motion/react";
 import ScrollProgress from "./fx/ScrollProgress";
 import { PAGE_WIDTH } from "./pageWidth";
 
+/**
+ * Pupils (and parents, with the child's admission number and PIN) check
+ * results in the portal. A plain link: on the public site the middleware
+ * sends /portal on to the portal's own address.
+ */
+const RESULTS_HREF = "/portal/cbt";
+
 const links = [
   { label: "Stages", href: "/#stages" },
   { label: "Curriculum", href: "/#programs" },
@@ -74,6 +81,12 @@ export default function Nav({ wide = false }: { wide?: boolean }) {
         </nav>
 
         <div className="flex shrink-0 items-center gap-3">
+          <a
+            href={RESULTS_HREF}
+            className="hidden whitespace-nowrap rounded-full border border-brand-navy px-4 py-1.5 text-sm font-medium text-brand-navy transition-colors duration-200 hover:bg-brand-navy hover:text-white sm:inline-block"
+          >
+            Check results
+          </a>
           <a
             href="/#visit"
             className="hidden whitespace-nowrap rounded-full bg-brand-red px-4 py-1.5 text-sm font-medium text-white transition-colors duration-200 hover:bg-brand-red-dark sm:inline-block"
@@ -149,6 +162,13 @@ export default function Nav({ wide = false }: { wide?: boolean }) {
                   ease: [0.22, 1, 0.36, 1],
                 }}
               >
+                <a
+                  href={RESULTS_HREF}
+                  className="mt-2 block rounded-full border border-brand-navy px-4 py-3 text-center text-base font-medium text-brand-navy"
+                  onClick={() => setOpen(false)}
+                >
+                  Check results
+                </a>
                 <a
                   href="/#visit"
                   className="mt-2 block rounded-full bg-brand-red px-4 py-3 text-center text-base font-medium text-white"

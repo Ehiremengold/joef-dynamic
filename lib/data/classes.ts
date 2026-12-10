@@ -15,11 +15,14 @@ function mapClass(r: Row): Class {
     arm: (r.arm as string | null) ?? null,
     classTeacherId: (r.class_teacher_id as string | null) ?? null,
     classTeacherName: (teacher?.full_name as string | undefined) ?? null,
+    subjectTeacherIds: [
+      ...new Set(((r.class_subjects as Row[] | null) ?? []).map((cs) => cs.teacher_id as string | null).filter((x): x is string => !!x)),
+    ],
     createdAt: r.created_at as string,
   };
 }
 
-const CLASS_SELECT = "*, campuses(name), staff(full_name)";
+const CLASS_SELECT = "*, campuses(name), staff(full_name), class_subjects(teacher_id)";
 
 export async function listClasses(filter?: { campusId?: string }): Promise<Class[]> {
   let q = serviceClient()
@@ -105,14 +108,19 @@ function mapClassSubject(r: Row): ClassSubject {
     subjectId: r.subject_id as string,
     subjectName: subject?.name as string | undefined,
     department: (subject?.department as ClassSubject["department"]) ?? null,
+    teacherId: (r.teacher_id as string | null) ?? null,
+    teacherName: ((r.staff as Row | null)?.full_name as string | undefined) ?? null,
   };
 }
 
 export async function listClassSubjects(classId: string): Promise<ClassSubject[]> {
   const { data } = await serviceClient()
     .from("class_subjects")
-    .select("*, subjects(name, department)")
-    .eq("class_id", classId);
+    .select("*, subjects(name, department), staff(full_name)")
+    .eq("class_id", classId)
+    // Report-sheet order; subjects added before ordering existed go last.
+    .order("position", { ascending: true, nullsFirst: false })
+    .order("created_at", { ascending: true });
   return (data ?? []).map(mapClassSubject);
 }
 
@@ -132,4 +140,47 @@ export async function removeClassSubject(classId: string, subjectId: string): Pr
     .eq("class_id", classId)
     .eq("subject_id", subjectId);
   if (error) throw new Error(error.message);
+}
+
+/** Who teaches one of a class's subjects (null to leave it unassigned). False when the class doesn't take it. */
+export async function setClassSubjectTeacher(classId: string, subjectId: string, teacherId: string | null): Promise<boolean> {
+  const { data, error } = await serviceClient()
+    .from("class_subjects")
+    .update({ teacher_id: teacherId })
+    .eq("class_id", classId)
+    .eq("subject_id", subjectId)
+    .select("id");
+  if (error) throw new Error(error.message);
+  return (data ?? []).length > 0;
+}
+
+/**
+ * One subject as a class takes it, with its teacher (what deciding who may
+ * mark it needs), or null when the class doesn't take that subject.
+ */
+export async function findClassSubject(classId: string, subjectId: string): Promise<{ teacherId: string | null } | null> {
+  const { data, error } = await serviceClient()
+    .from("class_subjects")
+    .select("teacher_id, staff(active)")
+    .eq("class_id", classId)
+    .eq("subject_id", subjectId)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? { teacherId: activeTeacher(data as Row) } : null;
+}
+
+/**
+ * A class subject's teacher, if their account is on. A teacher whose
+ * account is turned off no longer marks it: until an admin assigns someone
+ * else, it counts as unassigned (so the class teacher marks it meanwhile).
+ */
+function activeTeacher(r: Row): string | null {
+  return (r.staff as Row | null)?.active ? ((r.teacher_id as string | null) ?? null) : null;
+}
+
+/** Every class that takes a subject, with that subject's teacher there (null when unassigned). */
+export async function subjectTeachersByClass(subjectId: string): Promise<Map<string, string | null>> {
+  const { data, error } = await serviceClient().from("class_subjects").select("class_id, teacher_id, staff(active)").eq("subject_id", subjectId);
+  if (error) throw new Error(error.message);
+  return new Map((data ?? []).map((r) => [r.class_id as string, activeTeacher(r as Row)]));
 }

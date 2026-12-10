@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { errorResponse } from "@/lib/api";
 import { requireAdmin, requireStaff } from "@/lib/auth/staff";
-import { createTerm, listTerms, setCurrentTerm, setNextTermBegins } from "@/lib/data/terms";
+import { createTerm, listTerms, setCurrentTerm, setNextTermBegins, setResultsReleased } from "@/lib/data/terms";
 import type { Term } from "@/lib/types";
 
 const TERM_NAMES: Term["name"][] = ["First Term", "Second Term", "Third Term"];
@@ -42,6 +42,7 @@ export async function POST(req: NextRequest) {
  * PATCH /api/terms — admin changes a term.
  * { id, action: "set-current" } — make it (and its session) current
  * { id, action: "set-next-term-begins", date: "YYYY-MM-DD" | null }
+ * { id, action: "set-results-released", released: boolean } — pupils see the term's report sheet
  */
 export async function PATCH(req: NextRequest) {
   try {
@@ -58,6 +59,10 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ error: "Enter a valid date" }, { status: 400 });
       }
       await setNextTermBegins(id, date);
+      return NextResponse.json({ ok: true });
+    }
+    if (id && body?.action === "set-results-released") {
+      await setResultsReleased(id, body.released === true);
       return NextResponse.json({ ok: true });
     }
     return NextResponse.json({ error: "Unknown action" }, { status: 400 });

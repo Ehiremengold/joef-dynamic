@@ -512,6 +512,7 @@ function ClassesSection({
               <ClassSubjectsEditor
                 classId={c.id}
                 subjects={subjects}
+                staff={staff}
                 onUnauthorized={onUnauthorized}
               />
             )}
@@ -522,13 +523,19 @@ function ClassesSection({
   );
 }
 
+/**
+ * A class's subjects, each with its subject teacher: the one who enters its
+ * term scores for this class. Unassigned, the class teacher enters them.
+ */
 function ClassSubjectsEditor({
   classId,
   subjects,
+  staff,
   onUnauthorized,
 }: {
   classId: string;
   subjects: Subject[];
+  staff: Staff[];
   onUnauthorized: () => void;
 }) {
   const invalidate = useInvalidate();
@@ -558,6 +565,19 @@ function ClassSubjectsEditor({
     }
   }
 
+  const [teacherError, setTeacherError] = useState("");
+  async function setTeacher(subjectId: string, teacherId: string) {
+    setTeacherError("");
+    try {
+      await sendJson(`/api/classes/${classId}/subjects`, "PATCH", { subjectId, teacherId: teacherId || null });
+      // The class list knows who teaches in each class (Term scores uses it).
+      await invalidate(`/api/classes/${classId}/subjects`, "/api/classes");
+    } catch (e) {
+      if (e instanceof ApiError && (e.status === 401 || e.status === 403)) return onUnauthorized();
+      setTeacherError(e instanceof Error ? e.message : "Could not change the teacher");
+    }
+  }
+
   async function removeSubject(subjectId: string) {
     const res = await fetch(`/api/classes/${classId}/subjects`, {
       method: "DELETE",
@@ -574,25 +594,50 @@ function ClassSubjectsEditor({
         <p className="text-sm text-graphite">Loading…</p>
       ) : (
         <>
-          <div className="flex flex-wrap gap-2">
-            {assigned.length === 0 && <p className="text-sm text-graphite">No subjects assigned yet.</p>}
-            {assigned.map((a) => (
-              <span
-                key={a.subjectId}
-                className="flex items-center gap-2 rounded-btn border border-smoke bg-mist px-3 py-1.5 text-[13px]"
-              >
-                {a.subjectName}
-                <button
-                  type="button"
-                  onClick={() => removeSubject(a.subjectId)}
-                  className="cursor-pointer text-pewter hover:text-brand-red"
-                  aria-label={`Remove ${a.subjectName}`}
-                >
-                  ×
-                </button>
-              </span>
-            ))}
-          </div>
+          {assigned.length === 0 ? (
+            <p className="text-sm text-graphite">No subjects assigned yet.</p>
+          ) : (
+            <>
+              <p className="mb-2 text-[13px] text-pewter">
+                Each subject&rsquo;s teacher enters its term scores for this class. Until one is chosen, the class teacher does.
+              </p>
+              <ul className="divide-y divide-smoke rounded-btn border border-smoke">
+                {assigned.map((a) => (
+                  <li key={a.subjectId} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[13px]">
+                    <span className="font-semibold">{a.subjectName}</span>
+                    <span className="flex items-center gap-3">
+                      <select
+                        data-tour="class-subject-teacher"
+                        value={a.teacherId ?? ""}
+                        onChange={(e) => setTeacher(a.subjectId, e.target.value)}
+                        aria-label={`Subject teacher for ${a.subjectName}`}
+                        className="cursor-pointer rounded-btn border border-smoke bg-white px-2 py-1 text-[13px] outline-none focus:border-brand-navy"
+                      >
+                        <option value="">No subject teacher yet</option>
+                        {staff
+                          .filter((s) => s.active || s.id === a.teacherId)
+                          .map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.fullName}
+                              {s.active ? "" : " (account off: class teacher marks it)"}
+                            </option>
+                          ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => removeSubject(a.subjectId)}
+                        className="cursor-pointer text-pewter hover:text-brand-red"
+                        aria-label={`Remove ${a.subjectName}`}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {teacherError && <p className="mt-2 text-sm font-semibold text-brand-red" role="alert">{teacherError}</p>}
           {available.length > 0 && (
             <select
               value=""

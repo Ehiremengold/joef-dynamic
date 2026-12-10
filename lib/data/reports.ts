@@ -1,6 +1,7 @@
 import "server-only";
 import { serviceClient } from "@/lib/supabase/server";
-import { LEVEL_NAMES, TERMS_IN_ORDER, type ClassName, type ReportSheet, type Term } from "@/lib/types";
+import { LEVEL_NAMES, TERMS_IN_ORDER, type ClassName, type ReleasedReport, type ReportSheet, type Term } from "@/lib/types";
+import { releasedTermIds } from "./terms";
 import { mapTermReport, TERM_REPORT_SELECT } from "./termReports";
 
 type Row = Record<string, unknown>;
@@ -115,4 +116,20 @@ export async function listReportSheets(studentId: string): Promise<ReportSheet[]
       b.sessionName.localeCompare(a.sessionName) ||
       TERMS_IN_ORDER.indexOf(b.termName) - TERMS_IN_ORDER.indexOf(a.termName)
   );
+}
+
+/** A student's report sheets for the terms an admin has released to pupils (Sessions & terms). */
+export async function listReleasedReportSheets(studentId: string): Promise<ReportSheet[]> {
+  const [sheets, released] = await Promise.all([listReportSheets(studentId), releasedTermIds()]);
+  return sheets.filter((s) => released.has(s.termId));
+}
+
+/** The released terms a pupil has a report sheet for, newest first: what their results page lists. */
+export async function listReleasedReports(studentId: string): Promise<ReleasedReport[]> {
+  return (await listReleasedReportSheets(studentId)).map(({ termId, termName, sessionId, sessionName }) => ({
+    termId,
+    termName,
+    sessionId,
+    sessionName,
+  }));
 }

@@ -12,7 +12,7 @@ import { isAdmin } from "@/lib/roles";
 
 type Params = { params: Promise<{ id: string }> };
 
-/** Only an admin, or the class's own class teacher, may enter its attendance. */
+/** Only an admin, or the class's own class teacher, may see or enter its attendance. */
 async function assertCanEditAttendance(classId: string) {
   const staff = await requireStaff();
   if (isAdmin(staff.role)) return staff;
@@ -21,11 +21,11 @@ async function assertCanEditAttendance(classId: string) {
   throw new AuthError("Only an admin or this class's teacher may edit its attendance", 403);
 }
 
-/** GET /api/classes/:id/attendance?termId= — the class's total days + each student's days present. */
+/** GET /api/classes/:id/attendance?termId= — the class's total days + each student's days present. Admins and the class teacher. */
 export async function GET(req: NextRequest, { params }: Params) {
   try {
-    await requireStaff();
     const { id } = await params;
+    await assertCanEditAttendance(id);
     const { searchParams } = new URL(req.url);
     const termId = searchParams.get("termId") || "";
     if (!termId) {

@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { mayOpenAttempt } from "@/lib/access";
 import { errorResponse } from "@/lib/api";
 import { requireStaff } from "@/lib/auth/staff";
 import { getAttemptById } from "@/lib/data/attempts";
@@ -14,10 +15,11 @@ type Params = { params: Promise<{ id: string }> };
 /** GET /api/attempts/:id/pdf — staff-only branded result slip for one attempt. */
 export async function GET(req: NextRequest, { params }: Params) {
   try {
-    await requireStaff();
+    const staff = await requireStaff();
     const { id } = await params;
     const attempt = await getAttemptById(id);
-    if (!attempt) {
+    // A result of someone else's test reads as missing (a teacher sees only their own tests').
+    if (!attempt || !(await mayOpenAttempt(staff, attempt))) {
       return Response.json({ error: "Result not found" }, { status: 404 });
     }
 

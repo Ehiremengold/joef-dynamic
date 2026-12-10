@@ -9,18 +9,18 @@ import {
   type Move,
 } from "@/lib/data/promotions";
 import { getSessionById } from "@/lib/data/terms";
-import { isAdmin } from "@/lib/roles";
+import { ADMIN_ONLY, isAdmin } from "@/lib/roles";
 import { PROMOTION_OUTCOMES, type PromotionOutcome } from "@/lib/types";
 
 type Params = { params: Promise<{ id: string }> };
 
-/** Only an admin, or the class's own class teacher, may promote its students. */
+/** Only an admin may promote a class's students: the school decides it, not each class teacher. */
 async function classForPromotion(id: string) {
   // Neither lookup needs the other: run them together.
   const [staff, cls] = await Promise.all([requireStaff(), getClassById(id)]);
   if (!cls) throw new AuthError("Class not found", 404);
-  if (!isAdmin(staff.role) && cls.classTeacherId !== staff.id) {
-    throw new AuthError("Only an admin or this class's teacher may promote its students", 403);
+  if (!isAdmin(staff.role)) {
+    throw new AuthError(ADMIN_ONLY.promotion, 403);
   }
   return { staff, cls };
 }

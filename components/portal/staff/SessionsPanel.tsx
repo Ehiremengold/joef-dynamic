@@ -161,6 +161,30 @@ export default function SessionsPanel({ onUnauthorized }: { onUnauthorized: () =
                                 className="rounded-btn border border-smoke px-2 py-1 text-[13px] text-ink outline-none focus:border-brand-navy"
                               />
                             </label>
+                            <label
+                              data-tour="sessions-release"
+                              className="flex cursor-pointer items-center gap-2 text-[13px] font-semibold"
+                              title="Pupils see this term's report sheet when they sign in with their admission number and PIN"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={t.resultsReleased}
+                                disabled={busy !== ""}
+                                onChange={(e) =>
+                                  run(
+                                    `rel-${t.id}`,
+                                    () => sendJson("/api/terms", "PATCH", { id: t.id, action: "set-results-released", released: e.target.checked }),
+                                    e.target.checked
+                                      ? `${name} ${s.name} results released: pupils can now see their report sheets.`
+                                      : `${name} ${s.name} results hidden from pupils again.`
+                                  )
+                                }
+                                className="h-4 w-4 cursor-pointer accent-brand-green"
+                              />
+                              <span className={t.resultsReleased ? "text-brand-green" : "text-pewter"}>
+                                {t.resultsReleased ? "Results released to pupils" : "Release results to pupils"}
+                              </span>
+                            </label>
                             {t.isCurrent ? (
                               <span className="rounded-btn bg-brand-gold px-2 py-1 text-[12px] font-semibold text-ink">
                                 Current term

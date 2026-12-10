@@ -1,11 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { errorResponse, pageParam } from "@/lib/api";
-import { requireStaff } from "@/lib/auth/staff";
+import { AuthError, requireStaff } from "@/lib/auth/staff";
+import { mayManageStudent, teachingClassIds } from "@/lib/access";
+import { ADMIN_ONLY, isAdmin, isClassTeacherOf } from "@/lib/roles";
 import {
   assignStudentClass,
   createStudent,
   findSimilarStudents,
   getStudentByAdmissionNumber,
+  getStudentById,
   normaliseAdmissionNumber,
   listStudentsPage,
   resetStudentPin,
@@ -15,19 +18,22 @@ import {
 import { getClassById } from "@/lib/data/classes";
 
 /**
- * GET /api/students — staff list/search the roster, a page at a time (?page=).
+ * GET /api/students — staff list/search the roster, a page at a time (?page=):
+ * an admin, every pupil; a teacher, the pupils now in classes they teach.
  * Filters: name, className (level), classId, campusId, year (entry year),
  * status (active|inactive), sessionId / termId (in school then: every active
  * student for the current period, students with results for a past one).
  */
 export async function GET(req: NextRequest) {
   try {
-    await requireStaff();
+    const staff = await requireStaff();
     const { searchParams } = new URL(req.url);
     const param = (key: string) => searchParams.get(key)?.trim() || undefined;
     const status = param("status");
     const { rows, total, periodMatch } = await listStudentsPage(
       {
+        // A teacher sees the pupils of the classes they teach (as class or subject teacher).
+        withinClassIds: isAdmin(staff.role) ? null : await teachingClassIds(staff.id),
         name: param("name"),
         className: param("className"),
         classId: param("classId"),
@@ -46,7 +52,7 @@ export async function GET(req: NextRequest) {
 }
 
 /**
- * POST /api/students — staff add a student. Returns the one-time PIN.
+ * POST /api/students — an admin, or a class teacher for their own class, adds a student. Returns the one-time PIN.
  * { fullName, classId, entryYear, admissionNumber?, confirmDuplicate? }
  * No admission number → the next JDCL number. A name like an existing
  * student's answers 409 with { similar } unless confirmDuplicate is true.
@@ -73,6 +79,10 @@ export async function POST(req: NextRequest) {
     ]);
     if (!cls) {
       return NextResponse.json({ error: "Choose the student's campus and class" }, { status: 400 });
+    }
+    // An admin adds anyone; a class teacher, only into their own class.
+    if (!isAdmin(staff.role) && !isClassTeacherOf(staff, cls)) {
+      throw new AuthError("You can only add pupils to a class you are class teacher of. Ask an admin for any other class.", 403);
     }
     if (typedNumber && typedNumber.length < 2) {
       return NextResponse.json({ error: "Enter a full admission number, or leave it empty" }, { status: 400 });
@@ -108,19 +118,30 @@ export async function POST(req: NextRequest) {
 }
 
 /**
- * PATCH /api/students — staff reset a PIN or toggle active.
- * { id, action: "reset-pin" } → { pin }
- * { id, action: "set-active", active }
+ * PATCH /api/students — change a student.
+ * { id, action: "reset-pin" } → { pin }: an admin, or the student's class teacher
+ * { id, action: "set-active", active }: admins only
+ * { id, action: "set-class", classId }: admins only (moving a pupil is like promoting them)
  */
 export async function PATCH(req: NextRequest) {
   try {
-    await requireStaff();
+    const staff = await requireStaff();
     const body = await req.json().catch(() => null);
     const id = String(body?.id || "");
     if (!id) {
       return NextResponse.json({ error: "Missing student id" }, { status: 400 });
     }
+    if (body?.action === "set-active" || body?.action === "set-class") {
+      if (!isAdmin(staff.role)) {
+        throw new AuthError(body.action === "set-class" ? ADMIN_ONLY.moveClass : ADMIN_ONLY.activate, 403);
+      }
+    }
     if (body?.action === "reset-pin") {
+      const student = await getStudentById(id);
+      if (!student) return NextResponse.json({ error: "Student not found" }, { status: 404 });
+      if (!(await mayManageStudent(staff, student))) {
+        throw new AuthError("Only an admin or this pupil's class teacher can reset their PIN", 403);
+      }
       const pin = await resetStudentPin(id);
       return NextResponse.json({ pin });
     }

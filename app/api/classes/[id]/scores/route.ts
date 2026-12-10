@@ -1,23 +1,38 @@
 import { NextRequest, NextResponse } from "next/server";
 import { errorResponse } from "@/lib/api";
 import { AuthError, requireStaff } from "@/lib/auth/staff";
-import { getClassById } from "@/lib/data/classes";
+import { findClassSubject, getClassById } from "@/lib/data/classes";
+import { mayMarkSubject } from "@/lib/access";
 import { getTermById } from "@/lib/data/terms";
 import { listSubjectProgress, listSubjectSheet, subjectSheetRules, validMark, writeScores, type MarkChange, type ScoreWrite } from "@/lib/data/termScores";
-import { isAdmin } from "@/lib/roles";
+import { isAdmin, isClassTeacherOf, teachesIn } from "@/lib/roles";
 import { CA_MAX, EXAM_MAX } from "@/lib/types";
 
 type Params = { params: Promise<{ id: string }> };
 
-/** Who may see and change a class's term scores, for any term: its class teacher and admins. */
-async function access(classId: string, termId: string) {
+/**
+ * Who may see and change a class's term scores, for any term (lib/access):
+ *  - change: an admin; a subject's teacher, for that subject; the class
+ *    teacher, for subjects with no subject teacher yet (mayMarkSubject);
+ *  - read: also the class teacher, for every subject of their class, so
+ *    they can follow how their class is doing.
+ * Without a subject, they must teach in the class at all.
+ */
+async function access(classId: string, termId: string, subject?: { id: string; write: boolean }) {
   const [staff, cls, term] = await Promise.all([requireStaff(), getClassById(classId), termId ? getTermById(termId) : null]);
   if (!cls) throw new AuthError("Class not found", 404);
-  if (!isAdmin(staff.role) && cls.classTeacherId !== staff.id) {
-    throw new AuthError("Only an admin or this class's teacher can see its scores", 403);
+  if (subject) {
+    const offered = await findClassSubject(classId, subject.id);
+    if (!offered) throw new AuthError("This class doesn't take that subject", 400);
+    const mayChange = mayMarkSubject(staff, cls, offered.teacherId);
+    if (!(mayChange || (!subject.write && isClassTeacherOf(staff, cls)))) {
+      throw new AuthError("Only an admin or this subject's teacher can enter its scores", 403);
+    }
+  } else if (!isAdmin(staff.role) && !teachesIn(staff, cls)) {
+    throw new AuthError("Only an admin, this class's teacher or one of its subject teachers can see its scores", 403);
   }
   if (!term) throw new AuthError("Choose a valid term", 400);
-  return { staff, term };
+  return { staff, cls, term };
 }
 
 /**
@@ -30,9 +45,16 @@ export async function GET(req: NextRequest, { params }: Params) {
     const sp = new URL(req.url).searchParams;
     const termId = sp.get("termId") || "";
     const subjectId = sp.get("subjectId") || "";
-    await access(id, termId);
+    const { staff, cls } = await access(id, termId, subjectId ? { id: subjectId, write: false } : undefined);
     const meta = { caMax: CA_MAX, examMax: EXAM_MAX };
-    if (!subjectId) return NextResponse.json({ ...meta, ...(await listSubjectProgress(id, termId)) });
+    if (!subjectId) {
+      const progress = await listSubjectProgress(id, termId);
+      // The subjects this person may mark; a class teacher also sees the rest, read only.
+      const subjects = progress.subjects
+        .map((s) => ({ ...s, editable: mayMarkSubject(staff, cls, s.teacherId) }))
+        .filter((s) => s.editable || isClassTeacherOf(staff, cls));
+      return NextResponse.json({ ...meta, ...progress, subjects });
+    }
     return NextResponse.json({ ...meta, rows: await listSubjectSheet(id, termId, subjectId) });
   } catch (e) {
     return errorResponse(e);
@@ -54,8 +76,8 @@ export async function PUT(req: NextRequest, { params }: Params) {
     const termId = String(body?.termId || "");
     const subjectId = String(body?.subjectId || "");
     const scores: unknown[] = Array.isArray(body?.scores) ? body.scores : [];
-    await access(id, termId);
     if (!subjectId) return NextResponse.json({ error: "Choose a subject" }, { status: 400 });
+    await access(id, termId, { id: subjectId, write: true });
     if (scores.length === 0) return NextResponse.json({ error: "Nothing to save" }, { status: 400 });
 
     const { offered, members, exempt: exemptIds } = await subjectSheetRules(id, termId, subjectId);

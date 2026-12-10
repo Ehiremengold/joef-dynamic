@@ -92,7 +92,12 @@ export const STUDENT_AREA_TOUR: TourStep[] = [
   {
     target: "student-tabs",
     title: "Two things you can do",
-    text: "“Take a test” shows the tests your teachers have opened for your class. “My results” lists every test you've taken with your score, and lets you go through a test's answers once your teacher opens them.",
+    text: "“Take a test” shows the tests your teachers have opened for your class. “My results” has your report cards (once the school releases each term's results) and every test you've taken with your score, and lets you go through a test's answers once your teacher opens them.",
+  },
+  {
+    target: "student-reports",
+    title: "My report cards",
+    text: "Your report sheet for each term the school has released, and a session report that puts the terms together. View opens it to print or save; Download saves it. Parents can check results here with your admission number and PIN.",
   },
   {
     target: "student-results",
@@ -186,7 +191,7 @@ export function staffDashboardTour(role: StaffRole): TourStep[] {
     {
       target: "tab-classes",
       title: "Classes",
-      text: "Campuses, classes and arms, each class's class teacher, and the subjects each class takes. A teacher only gets Attendance, Report cards and Promotion for classes they are class teacher of, so assign them here.",
+      text: "Campuses, classes and arms, each class's class teacher, the subjects each class takes and who teaches each one. A class teacher gets Attendance and Report cards for their class; a subject teacher enters the term scores of their subjects. Assign them here.",
     },
     {
       target: "tab-sessions",
@@ -211,7 +216,7 @@ export function staffDashboardTour(role: StaffRole): TourStep[] {
     {
       target: "tab-promotion",
       title: "Promotion & graduation",
-      text: "At the end of a session, move a class up to the next class in one go, or graduate an SS3 class. Any move can be undone.",
+      text: "At the end of a session, move a class up to the next class in one go, or graduate an SS3 class. Any move can be undone. Admins only.",
     },
     {
       target: "tab-team",
@@ -249,7 +254,7 @@ function examsTour(role: StaffRole): TourStep[] {
       title: "Exams & questions",
       text: admin
         ? "Everything about tests happens here. You can add to anyone's exam. Deleting an exam or a question someone else made goes to a super admin for approval, under the Approvals tab."
-        : "Everything about tests happens here. You fully control the exams you create. Other teachers' exams are view only, but you can still download their results.",
+        : "Everything about tests happens here. You set tests for the classes you teach (as class or subject teacher), and see and control only the tests you create and their results. Other teachers' tests, questions and answers aren't shown to you.",
     },
     {
       target: "exams-entrance",
@@ -417,7 +422,7 @@ const STUDENTS_TOUR: TourStep[] = [
   {
     target: "student-class",
     title: "Put a student in a class",
-    text: "Choose the exact class and arm (e.g. Obalende · JS1A). This puts them on that class's attendance, report card and promotion lists.",
+    text: "Choose the exact class and arm (e.g. Obalende · JS1A). This puts them on that class's attendance, report card and promotion lists. Only admins can move a pupil; teachers see the class here.",
   },
   {
     target: "student-edit",
@@ -427,12 +432,12 @@ const STUDENTS_TOUR: TourStep[] = [
   {
     target: "student-pin",
     title: "Reset PIN",
-    text: "For a student who forgot their PIN. The old one stops working and the new one is shown to you once.",
+    text: "For a student who forgot their PIN. The old one stops working and the new one is shown to you once. Admins, and the pupil's class teacher.",
   },
   {
     target: "student-active",
     title: "Deactivate",
-    text: "For a student who has left. They can no longer sign in and drop off class lists, but their results are kept. Reactivate brings them back.",
+    text: "For a student who has left. They can no longer sign in and drop off class lists, but their results are kept. Reactivate brings them back. Admins only.",
   },
   {
     target: "student-subjects",
@@ -470,7 +475,12 @@ const CLASSES_TOUR: TourStep[] = [
   {
     target: "class-teacher",
     title: "Class teacher",
-    text: "Choose who looks after this class. That teacher can then fill in its attendance, write its report cards and promote it.",
+    text: "Choose who looks after this class. That teacher can then fill in its attendance, write its report cards, look after its pupils' records, and enter the scores of any subject with no subject teacher yet.",
+  },
+  {
+    target: "class-subject-teacher",
+    title: "Subject teachers",
+    text: "Press Subjects to see the class's subjects. Choose who teaches each one: that teacher enters its term scores for this class (typed in, or sent from their tests). Until one is chosen, the class teacher does. Any admin can change it at any time.",
   },
   {
     target: "class-subjects",
@@ -514,6 +524,11 @@ const SESSIONS_TOUR: TourStep[] = [
     title: "Make current",
     text: "Moves the whole portal on to this term. Its session becomes the current session too.",
   },
+  {
+    target: "sessions-release",
+    title: "Release results to pupils",
+    text: "Tick when this term's marks and report cards are finished. Pupils (and parents, with the child's login) can then see and download the term's report sheet and their session report. Untick to hide them again.",
+  },
 ];
 
 function scoresTour(role: StaffRole): TourStep[] {
@@ -522,7 +537,7 @@ function scoresTour(role: StaffRole): TourStep[] {
       title: "Term scores",
       text: isAdmin(role)
         ? "Enter or correct any class's CA and exam marks for a term. They print on report sheets and transcripts, and make up the class average. You can change any term, including past ones."
-        : "Enter your class's CA and exam marks for each subject. They print on report sheets and transcripts, and make up the class average. You can change any term, including past ones.",
+        : "Enter the CA and exam marks of the subjects you teach (and, as a class teacher, any of your class's subjects with no subject teacher yet). They print on report sheets and transcripts, and make up the class average. You can change any term, including past ones.",
     },
     {
       target: "scores-term",
@@ -532,12 +547,17 @@ function scoresTour(role: StaffRole): TourStep[] {
     {
       target: "scores-class",
       title: "Class",
-      text: isAdmin(role) ? "Any class." : "The classes you are class teacher of.",
+      text: isAdmin(role) ? "Any class." : "The classes you teach in, as class teacher or subject teacher.",
     },
     {
       target: "scores-subjects",
       title: "Subjects",
-      text: "Each subject the class takes, with how many students have marks (e.g. 25/30). Pick one to open its sheet. The number turns green when everyone is done.",
+      text: "Each subject the class takes, with how many students have marks (e.g. 25/30). Pick one to open its sheet. The number turns green when everyone is done. As a class teacher you also see subjects another teacher marks, labelled “read only”.",
+    },
+    {
+      target: "scores-readonly",
+      title: "Read only",
+      text: "This subject has its own subject teacher, who enters its marks. As the class teacher you can see them, but not change them.",
     },
     {
       target: "scores-table",
@@ -684,7 +704,7 @@ export const PROMOTION_TOUR: TourStep[] = [
   {
     target: "promo-class",
     title: "2. The class you're promoting",
-    text: "Teachers see the classes they are class teacher of. Admins see every class.",
+    text: "Any class. Promotion is for admins only.",
   },
   {
     target: "promo-target",

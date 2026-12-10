@@ -56,7 +56,7 @@ export default function BatchSendToScoresDialog({
 }: {
   /** Every class test (entrance exams can't go on term scores). */
   exams: Exam[];
-  /** The classes this person may send marks for: a class teacher's own; every class for an admin. */
+  /** The classes this person teaches in (every class for an admin); the server checks each subject. */
   levels: readonly ClassName[];
   /** The class the exam list is filtered to, if any. */
   initialClass: string;

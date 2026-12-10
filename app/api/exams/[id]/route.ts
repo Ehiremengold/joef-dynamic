@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { maySetTestFor, requireExamAccess } from "@/lib/access";
 import { errorResponse } from "@/lib/api";
 import { AuthError, currentStaff, requireStaff } from "@/lib/auth/staff";
 import { examAccess } from "@/lib/roles";
@@ -28,7 +29,11 @@ export async function GET(req: NextRequest, { params }: Params) {
     }
 
     const staff = await currentStaff();
-    if (staff) return NextResponse.json({ exam });
+    if (staff) {
+      // Someone else's test reads as missing (a teacher sees only their own).
+      requireExamAccess(staff, exam);
+      return NextResponse.json({ exam });
+    }
 
     const taker = await getTakerSession();
     const allowed =
@@ -60,16 +65,22 @@ export async function PUT(req: NextRequest, { params }: Params) {
     const staff = await requireStaff();
     const { id } = await params;
     const exam = await getExam(id);
-    if (!exam) {
-      return NextResponse.json({ error: "Exam not found" }, { status: 404 });
-    }
+    // Someone else's test reads as missing: a teacher only reaches their own,
+    // so "view" access never gets this far.
+    requireExamAccess(staff, exam);
     const access = examAccess(staff, exam);
-    if (access === "view") {
-      throw new AuthError("This exam belongs to another teacher. You can view it but not change it", 403);
-    }
     const body = await req.json().catch(() => null);
     if (!body) {
       return NextResponse.json({ error: "Invalid body" }, { status: 400 });
+    }
+    // Checked before anything is saved: a teacher moves a test only to a class they teach in.
+    if (
+      body.className !== undefined &&
+      body.className !== exam.className &&
+      CLASSES.includes(body.className) &&
+      !(await maySetTestFor(staff, exam.type, body.className))
+    ) {
+      throw new AuthError(`You can only set tests for classes you teach. Ask an admin to make you a class or subject teacher in ${body.className}.`, 403);
     }
     // The question ids the person's screen showed, in order. A screen loaded
     // before this check existed sends none, and is saved as before.
@@ -187,9 +198,7 @@ export async function DELETE(req: NextRequest, { params }: Params) {
     const staff = await requireStaff();
     const { id } = await params;
     const exam = await getExam(id);
-    if (!exam) {
-      return NextResponse.json({ error: "Exam not found" }, { status: 404 });
-    }
+    requireExamAccess(staff, exam);
     if (examAccess(staff, exam) !== "manage") {
       throw new AuthError("Deleting someone else's exam needs a super admin's approval. Use Request deletion", 403);
     }

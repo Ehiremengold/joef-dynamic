@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { requireExamAccess } from "@/lib/access";
 import { errorResponse } from "@/lib/api";
 import { requireStaff } from "@/lib/auth/staff";
 import { getExam } from "@/lib/data/exams";
@@ -13,12 +14,11 @@ type Params = { params: Promise<{ id: string }> };
 /** GET /api/exams/:id/results-pdf — staff-only branded mark sheet for everyone who sat one exam. */
 export async function GET(req: NextRequest, { params }: Params) {
   try {
-    await requireStaff();
+    const staff = await requireStaff();
     const { id } = await params;
     const exam = await getExam(id);
-    if (!exam) {
-      return Response.json({ error: "Exam not found" }, { status: 404 });
-    }
+    // Someone else's test reads as missing (a teacher sees only their own).
+    requireExamAccess(staff, exam);
 
     const attempts = await listAttempts({ examId: id });
 

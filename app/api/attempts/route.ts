@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { errorResponse, pageParam } from "@/lib/api";
 import { currentStaff } from "@/lib/auth/staff";
+import { ownExamIds } from "@/lib/access";
 import { getTakerSession } from "@/lib/auth/session";
 import { getExam, isOpen, listExamsByIds } from "@/lib/data/exams";
 import { studentMayReview } from "@/lib/data/review";
@@ -11,7 +12,8 @@ import type { ExamType } from "@/lib/types";
 
 /**
  * GET /api/attempts
- * - Staff: all attempts, a page at a time; filter by ?name=&className=&year=&type=&page=
+ * - Staff: attempts a page at a time (a teacher: of their own tests only);
+ *   filter by ?name=&className=&year=&type=&page=
  * - Student session: only their OWN attempts (privacy), each saying whether
  *   its answers may be looked through yet (reviewOpen).
  * - Otherwise: 401.
@@ -23,6 +25,8 @@ export async function GET(req: NextRequest) {
     if (staff) {
       const { rows, total } = await listAttemptsPage(
         {
+          // A teacher sees the results of the tests they made; an admin, all.
+          examIds: (await ownExamIds(staff)) ?? undefined,
           name: searchParams.get("name")?.trim() || undefined,
           className: searchParams.get("className") || undefined,
           year: searchParams.get("year")?.trim() || undefined,

@@ -3,7 +3,7 @@
 import { classLabel } from "@/lib/classes";
 import { useEffect, useState } from "react";
 import { ApiError, EDITABLE, sendJson, useApi, useInvalidate } from "@/lib/client/api";
-import { isAdmin, isSuperAdmin } from "@/lib/roles";
+import { isAdmin, isClassTeacherOf, isSuperAdmin } from "@/lib/roles";
 import type { ChangeRequest } from "@/lib/recordChanges";
 import { CLASSES, type AcademicSession, type Campus, type Class, type SignedInStaff, type Student, type Subject, type Term } from "@/lib/types";
 import EditRecordDialog from "./EditRecordDialog";
@@ -63,6 +63,12 @@ export default function RosterPanel({
     const cls = classes.find((c) => c.id === s.classId);
     return cls ? classLabel(cls) : s.className;
   };
+  /**
+   * Whose records this person looks after (PIN, subjects, transcript): an
+   * admin, everyone's; a class teacher, their class's pupils. A subject
+   * teacher sees their classes' pupils but changes nothing here.
+   */
+  const managesRecordsOf = (s: Student) => admin || isClassTeacherOf(me, classes.find((c) => c.id === s.classId));
   // Students with an edit waiting for a super admin, so it isn't asked for twice.
   const pending = useApi<{ requests: ChangeRequest[] }>(admin ? "/api/change-requests?pending=1" : null, onUnauthorized);
   const pendingFor = new Set(
@@ -82,6 +88,9 @@ export default function RosterPanel({
   });
 
   const classes = useApi<{ classes: Class[] }>("/api/classes", onUnauthorized).data?.classes ?? [];
+  // An admin adds pupils to any class; a class teacher, to their own.
+  const addableClasses = admin ? classes : classes.filter((c) => isClassTeacherOf(me, c));
+  const canAdd = addableClasses.length > 0;
   const campuses = useApi<{ campuses: Campus[] }>("/api/campuses", onUnauthorized).data?.campuses ?? [];
   const sessions = useApi<{ sessions: AcademicSession[] }>("/api/sessions", onUnauthorized).data?.sessions ?? [];
   const terms = useApi<{ terms: Term[] }>("/api/terms", onUnauthorized).data?.terms ?? [];
@@ -129,13 +138,13 @@ export default function RosterPanel({
   // Side by side only where every roster column fits beside the form (about
   // 1290px wide); below that the form goes on top and the table takes the row.
   return (
-    <div className="grid gap-8 min-[1340px]:grid-cols-[300px_1fr]">
+    <div className={`grid gap-8 ${canAdd ? "min-[1340px]:grid-cols-[300px_1fr]" : ""}`}>
       {dialog}
       {/* The roster is A–Z, so a new student rarely lands on the page in view:
           search for them, which puts them on screen under their PIN. */}
-      <AddStudent
+      {canAdd && <AddStudent
         campuses={campuses}
-        classes={classes}
+        classes={addableClasses}
         sessions={sessions}
         onAdded={(fullName) => {
           setName(fullName);
@@ -143,7 +152,7 @@ export default function RosterPanel({
         }}
         onUnauthorized={onUnauthorized}
         onPin={setNotice}
-      />
+      />}
 
       {/* min-w-0 lets the table's overflow-x-auto actually scroll instead of
           stretching the grid column past the viewport on mobile. */}
@@ -303,18 +312,23 @@ export default function RosterPanel({
                     <td className={`whitespace-nowrap font-mono text-[13px] ${CELL}`}>{s.admissionNumber}</td>
                     <td className={`font-semibold ${CELL}`}>{s.fullName}</td>
                     <td className={CELL}>
-                      <select
-                        value={s.classId ?? ""}
-                        onChange={(e) => assignClass(s, e.target.value)}
-                        aria-label={`Class for ${s.fullName}`}
-                        data-tour="student-class"
-                        className="cursor-pointer rounded-btn border border-smoke bg-white px-2 py-1.5 text-[13px] outline-none focus:border-brand-navy"
-                      >
-                        <option value="">Unassigned · {s.className}</option>
-                        {classes.map((c) => (
-                          <option key={c.id} value={c.id}>{classLabel(c)}</option>
-                        ))}
-                      </select>
+                      {/* Only an admin moves a pupil to another class (it is a promotion decision). */}
+                      {admin ? (
+                        <select
+                          value={s.classId ?? ""}
+                          onChange={(e) => assignClass(s, e.target.value)}
+                          aria-label={`Class for ${s.fullName}`}
+                          data-tour="student-class"
+                          className="cursor-pointer rounded-btn border border-smoke bg-white px-2 py-1.5 text-[13px] outline-none focus:border-brand-navy"
+                        >
+                          <option value="">Unassigned · {s.className}</option>
+                          {classes.map((c) => (
+                            <option key={c.id} value={c.id}>{classLabel(c)}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className="whitespace-nowrap">{labelForClass(s)}</span>
+                      )}
                     </td>
                     <td className={CELL}>{s.entryYear}</td>
                     <td className={CELL}>
@@ -343,23 +357,27 @@ export default function RosterPanel({
                               Edit
                             </button>
                           ))}
-                        <button
-                          type="button"
-                          data-tour="student-pin"
-                          onClick={() => resetPin(s)}
-                          className="cursor-pointer text-[13px] font-semibold text-brand-navy hover:underline"
-                        >
-                          Reset PIN
-                        </button>
-                        <button
-                          type="button"
-                          data-tour="student-active"
-                          onClick={() => toggleActive(s)}
-                          className="cursor-pointer text-[13px] font-semibold text-brand-red hover:underline"
-                        >
-                          {s.active ? "Deactivate" : "Reactivate"}
-                        </button>
-                        <button
+                        {managesRecordsOf(s) && (
+                          <button
+                            type="button"
+                            data-tour="student-pin"
+                            onClick={() => resetPin(s)}
+                            className="cursor-pointer text-[13px] font-semibold text-brand-navy hover:underline"
+                          >
+                            Reset PIN
+                          </button>
+                        )}
+                        {admin && (
+                          <button
+                            type="button"
+                            data-tour="student-active"
+                            onClick={() => toggleActive(s)}
+                            className="cursor-pointer text-[13px] font-semibold text-brand-red hover:underline"
+                          >
+                            {s.active ? "Deactivate" : "Reactivate"}
+                          </button>
+                        )}
+                        {managesRecordsOf(s) && <button
                           type="button"
                           data-tour="student-subjects"
                           onClick={() => setSubjectsFor(s)}
@@ -368,7 +386,7 @@ export default function RosterPanel({
                           title={s.classId ? undefined : "Assign a class first"}
                         >
                           Subjects
-                        </button>
+                        </button>}
                         {admin && !pendingFor.has(s.id) && (
                           <button
                             type="button"
@@ -379,15 +397,17 @@ export default function RosterPanel({
                             Delete
                           </button>
                         )}
-                        <a
-                          data-tour="student-transcript"
-                          href={`/api/students/${s.id}/transcript`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="cursor-pointer text-[13px] font-semibold text-brand-navy hover:underline"
-                        >
-                          Transcript
-                        </a>
+                        {managesRecordsOf(s) && (
+                          <a
+                            data-tour="student-transcript"
+                            href={`/api/students/${s.id}/transcript`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="cursor-pointer text-[13px] font-semibold text-brand-navy hover:underline"
+                          >
+                            Transcript
+                          </a>
+                        )}
                       </div>
                     </td>
                   </tr>

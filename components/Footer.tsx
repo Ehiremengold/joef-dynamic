@@ -12,6 +12,7 @@ const columns = [
       { label: "Gallery", href: "/#gallery" },
       { label: "Partners", href: "/#partners" },
       { label: "Visit us", href: "/#visit" },
+      { label: "Check results", href: "/portal/cbt" },
     ],
   },
   {
@@ -106,15 +107,22 @@ export default function Footer({ wide = false }: { wide?: boolean }) {
               <ul className="mt-6 space-y-2">
                 {col.links.map((l) => (
                   <li key={l.label}>
-                    <Link
-                      href={l.href}
-                      className="text-sm text-white/70 transition-colors duration-200 hover:text-white"
-                      {...(l.href.startsWith("http")
-                        ? { target: "_blank", rel: "noopener noreferrer" }
-                        : {})}
-                    >
-                      {l.label}
-                    </Link>
+                    {l.href.startsWith("/portal") ? (
+                      // A full page load: on the public site the portal lives at its own address.
+                      <a href={l.href} className="text-sm text-white/70 transition-colors duration-200 hover:text-white">
+                        {l.label}
+                      </a>
+                    ) : (
+                      <Link
+                        href={l.href}
+                        className="text-sm text-white/70 transition-colors duration-200 hover:text-white"
+                        {...(l.href.startsWith("http")
+                          ? { target: "_blank", rel: "noopener noreferrer" }
+                          : {})}
+                      >
+                        {l.label}
+                      </Link>
+                    )}
                   </li>
                 ))}
               </ul>

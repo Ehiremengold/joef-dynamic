@@ -11,7 +11,7 @@ export async function listSubjectProgress(
 ): Promise<{ subjects: SubjectProgress[]; students: number }> {
   const supa = serviceClient();
   const [{ data: subjects, error }, studentIds] = await Promise.all([
-    supa.from("class_subjects").select("subject_id, position, subjects(name)").eq("class_id", classId),
+    supa.from("class_subjects").select("subject_id, position, teacher_id, subjects(name), staff(full_name, active)").eq("class_id", classId),
     classTermStudentIds(classId, termId),
   ]);
   if (error) throw new Error(error.message);
@@ -51,13 +51,19 @@ export async function listSubjectProgress(
       .map((r) => ({
         subjectId: r.subject_id as string,
         name: ((r.subjects as unknown as { name: string } | null)?.name ?? "") as string,
+        // A teacher whose account is off no longer marks it: it counts as unassigned.
+        teacherId: (r.staff as unknown as { active: boolean } | null)?.active ? ((r.teacher_id as string | null) ?? null) : null,
+        teacherName: (r.staff as unknown as { full_name: string; active: boolean } | null)?.active
+          ? (r.staff as unknown as { full_name: string }).full_name
+          : null,
         position: (r.position as number | null) ?? Infinity,
         entered: entered.get(r.subject_id as string) ?? 0,
         taking: studentIds.length - (exempt.get(r.subject_id as string) ?? 0),
       }))
       // Subjects without a place in the report order go last, A–Z (as on the report sheet).
       .sort((a, b) => a.position - b.position || a.name.localeCompare(b.name))
-      .map(({ subjectId, name, entered, taking }) => ({ subjectId, name, entered, taking })),
+      // Who may change it is the route's to say (it knows who is asking).
+      .map(({ subjectId, name, teacherId, teacherName, entered, taking }) => ({ subjectId, name, teacherId, teacherName, entered, taking, editable: false })),
   };
 }
 

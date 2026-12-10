@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireExamAccess } from "@/lib/access";
 import { errorResponse } from "@/lib/api";
 import { AuthError, requireStaff } from "@/lib/auth/staff";
 import { examAccess } from "@/lib/roles";
@@ -20,12 +21,11 @@ type Params = { params: Promise<{ id: string }> };
  */
 export async function GET(_req: NextRequest, { params }: Params) {
   try {
-    await requireStaff();
+    const staff = await requireStaff();
     const { id } = await params;
     const exam = await getExam(id);
-    if (!exam) {
-      return NextResponse.json({ error: "Exam not found" }, { status: 404 });
-    }
+    // Someone else's test reads as missing (a teacher sees only their own).
+    requireExamAccess(staff, exam);
 
     const [sessions, submitted] = await Promise.all([
       listSessionsForExam(id),
@@ -61,10 +61,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     const staff = await requireStaff();
     const { id } = await params;
     const exam = await getExam(id);
-    if (!exam) return NextResponse.json({ error: "Exam not found" }, { status: 404 });
-    if (examAccess(staff, exam) === "view") {
-      throw new AuthError("This exam belongs to another teacher. You can view it but not change it", 403);
-    }
+    // Only the test's own teacher (or an admin) gets this far.
+    requireExamAccess(staff, exam);
     const body = await req.json().catch(() => null);
     const extraMins = Number(body?.extraMins);
     if (typeof body?.sessionId !== "string" || !Number.isFinite(extraMins)) {
@@ -90,7 +88,7 @@ export async function DELETE(req: NextRequest, { params }: Params) {
     const staff = await requireStaff();
     const { id } = await params;
     const exam = await getExam(id);
-    if (!exam) return NextResponse.json({ error: "Exam not found" }, { status: 404 });
+    requireExamAccess(staff, exam);
     if (examAccess(staff, exam) !== "manage") {
       throw new AuthError("Only the exam's creator or a super admin can clear a result", 403);
     }

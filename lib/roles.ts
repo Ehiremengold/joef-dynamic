@@ -28,3 +28,20 @@ export function examAccess(staff: { id: string; role: StaffRole }, exam: Pick<Ex
   if (isSuperAdmin(staff.role) || exam.createdBy === staff.id) return "manage";
   return isAdmin(staff.role) ? "contribute" : "view";
 }
+
+/** The class's own class teacher (attendance, report-card comments, its pupils' records). */
+export function isClassTeacherOf(staff: { id: string }, cls: { classTeacherId: string | null } | null | undefined): boolean {
+  return !!cls && cls.classTeacherId === staff.id;
+}
+
+/** Teaches in this class: as its class teacher or as one of its subject teachers. */
+export function teachesIn(staff: { id: string }, cls: { classTeacherId: string | null; subjectTeacherIds: string[] }): boolean {
+  return isClassTeacherOf(staff, cls) || cls.subjectTeacherIds.includes(staff.id);
+}
+
+/** Who may add pupils to, and decide promotion of, whom: kept here so the screens and routes say the same. */
+export const ADMIN_ONLY = {
+  promotion: "Only an admin can promote or graduate students",
+  moveClass: "Only an admin can move a pupil to another class",
+  activate: "Only an admin can deactivate or reactivate a pupil",
+} as const;

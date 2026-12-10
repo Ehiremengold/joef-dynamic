@@ -29,6 +29,8 @@ function mapStudent(r: Row): Student {
 
 export type RosterFilter = {
   name?: string;
+  /** Only students now in one of these classes (a teacher's own classes); null or absent for anyone. */
+  withinClassIds?: Set<string> | null;
   /** A level, e.g. "JS1" (any campus or arm). */
   className?: string;
   /** One exact class, e.g. Obalende JS2A. */
@@ -93,7 +95,7 @@ export async function listStudentsPage(
     thenClassIds = (data ?? []).map((c) => c.id as string);
   }
   // Nothing can match (a campus with no classes, a session with no terms).
-  if (campusClassIds?.length === 0 || termIds?.length === 0 || thenClassIds?.length === 0) {
+  if (campusClassIds?.length === 0 || termIds?.length === 0 || thenClassIds?.length === 0 || filter.withinClassIds?.size === 0) {
     return { rows: [], total: 0, periodMatch };
   }
 
@@ -114,6 +116,7 @@ export async function listStudentsPage(
         if (filter.classId) q = q.eq("class_id", filter.classId);
         if (campusClassIds) q = q.in("class_id", campusClassIds);
       }
+      if (filter.withinClassIds) q = q.in("class_id", [...filter.withinClassIds]);
       if (filter.year) q = q.eq("entry_year", filter.year);
       if (filter.status) q = q.eq("active", filter.status === "active");
       if (periodMatch === "at-school-now") q = q.eq("active", true);

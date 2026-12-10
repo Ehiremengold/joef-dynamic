@@ -1,14 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { errorResponse } from "@/lib/api";
-import { requireStaff } from "@/lib/auth/staff";
-import { listClasses } from "@/lib/data/classes";
+import { AuthError, requireStaff } from "@/lib/auth/staff";
 import { promotionProgress } from "@/lib/data/promotions";
 import { getSessionById } from "@/lib/data/terms";
 import { sessionStartYear } from "@/lib/promotion";
-import { isAdmin } from "@/lib/roles";
+import { ADMIN_ONLY, isAdmin } from "@/lib/roles";
 
 /**
- * GET /api/promotions?sessionId= — for each class the caller may promote,
+ * GET /api/promotions?sessionId= — admins only: for each class,
  * how many students still wait to be moved (or, in SS3, graduated) into the
  * session and how many are active there: { progress: { [classId]: { toMove,
  * active } } }. Classes with no active students are left out.
@@ -21,15 +20,9 @@ export async function GET(req: NextRequest) {
     if (!session) {
       return NextResponse.json({ error: "Choose a valid session" }, { status: 400 });
     }
-    const [progress, classes] = await Promise.all([
-      promotionProgress(session.id, sessionStartYear(session.name)),
-      isAdmin(staff.role) ? null : listClasses({}),
-    ]);
-    // A teacher only promotes the classes they are class teacher of.
-    const mine = classes ? new Set(classes.filter((c) => c.classTeacherId === staff.id).map((c) => c.id)) : null;
-    return NextResponse.json({
-      progress: Object.fromEntries([...progress].filter(([classId]) => !mine || mine.has(classId))),
-    });
+    if (!isAdmin(staff.role)) throw new AuthError(ADMIN_ONLY.promotion, 403);
+    const progress = await promotionProgress(session.id, sessionStartYear(session.name));
+    return NextResponse.json({ progress: Object.fromEntries(progress) });
   } catch (e) {
     return errorResponse(e);
   }
