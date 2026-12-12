@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { classLabel } from "@/lib/classes";
 import { ApiError, apiKey, EDITABLE, sendJson, useApi } from "@/lib/client/api";
-import { gradeFor } from "@/lib/grades";
+import { gradeFor, gradeKeyFor } from "@/lib/grades";
 import { isAdmin, teachesIn } from "@/lib/roles";
 import type { Class, ScoreRow, SignedInStaff, SubjectProgress, Term } from "@/lib/types";
 import { useConfirm } from "./useConfirm";
@@ -57,6 +57,8 @@ export default function TermScoresPanel({ me, onUnauthorized }: { me: SignedInSt
   const termId = chosenTerm || terms.find((t) => t.isCurrent)?.id || terms[terms.length - 1]?.id || "";
   // A teacher who is also an admin starts on their own class.
   const classId = chosenClass || classes.find((c) => c.classTeacherId === me.id)?.id || classes[0]?.id || "";
+  // JSS and SSS grade on A1 to F9, the rest on A to D.
+  const gradeKey = gradeKeyFor(classes.find((c) => c.id === classId)?.level);
 
   const progressUrl = termId && classId ? `/api/classes/${classId}/scores?termId=${termId}` : null;
   const progressQ = useApi<Progress>(progressUrl, onUnauthorized, EDITABLE);
@@ -357,7 +359,7 @@ export default function TermScoresPanel({ me, onUnauthorized }: { me: SignedInSt
                               );
                             })}
                             <td className="px-4 py-2 font-display font-bold tabular-nums">{total === null ? "" : total}</td>
-                            <td className="px-4 py-2">{pct === null ? "" : gradeFor(pct).grade}</td>
+                            <td className="px-4 py-2">{pct === null ? "" : gradeFor(pct, gradeKey).grade}</td>
                           </tr>
                         );
                       })}

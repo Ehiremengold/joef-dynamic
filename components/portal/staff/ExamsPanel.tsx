@@ -8,11 +8,12 @@ import { examStatus, nextStatusChange, opensLater, type ExamStatus } from "@/lib
 import { pageCount, pageRange } from "@/lib/paging";
 import { parseQuestions } from "@/lib/questionParser";
 import { examAccess, isAdmin, teachesIn, type ExamAccess } from "@/lib/roles";
-import { CLASSES, type Class, type ClassName, type Exam, type SignedInStaff } from "@/lib/types";
+import { CLASSES, type Class, type ClassName, type Exam, type ExamSittings, type FinishedSitting, type SignedInStaff } from "@/lib/types";
 import { useConfirm } from "./useConfirm";
 import { timeTaken } from "@/lib/integrity";
 import { questionsReferToEachOther } from "@/lib/shuffle";
 import LeftTheTest from "./LeftTheTest";
+import { sittingsUrlFor, useLeaveWatch } from "./LeaveWatch";
 import EntranceAccess from "./EntranceAccess";
 import SendToScoresDialog from "./SendToScoresDialog";
 import BatchSendToScoresDialog from "./BatchSendToScoresDialog";
@@ -395,6 +396,7 @@ function ExamCard({
   onUnauthorized: () => void;
 }) {
   const [panel, setPanel] = useState<"none" | "details" | "questions" | "sittings" | "schedule" | "results">("none");
+  const leaveWatch = useLeaveWatch();
   const [sending, setSending] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -545,7 +547,11 @@ function ExamCard({
             label={panel === "sittings" ? "Hide sittings" : "Sittings"}
             pressed={panel === "sittings"}
             tour="exam-sittings"
-            onClick={() => setPanel(panel === "sittings" ? "none" : "sittings")}
+            onClick={() => {
+              // Opening Sittings starts watching for pupils leaving (see LeaveWatch).
+              if (panel !== "sittings") leaveWatch.start(exam.id, exam.title);
+              setPanel(panel === "sittings" ? "none" : "sittings");
+            }}
           />
           <IconButton
             icon="results"
@@ -606,28 +612,6 @@ function ExamCard({
     </div>
   );
 }
-
-type Sitting = {
-  id: string;
-  takerName: string;
-  answered: number;
-  total: number;
-  secondsLeft: number;
-  extraMins: number;
-  lastSeenAt: string;
-  leftCount: number;
-  awaySeconds: number;
-};
-type Submitted = {
-  id: string;
-  takerName: string;
-  score: number;
-  total: number;
-  submittedAt: string;
-  startedAt: string | null;
-  leftCount: number | null;
-  awaySeconds: number | null;
-};
 
 function mmss(secs: number) {
   const m = Math.floor(Math.max(0, secs) / 60);
@@ -876,12 +860,18 @@ function ScheduleEditor({
  */
 function SittingsPanel({ exam, authFetch, access }: { exam: Exam; authFetch: AuthFetch; access: ExamAccess }) {
   const invalidate = useInvalidate();
-  const sittingsUrl = `/api/exams/${exam.id}/sittings`;
-  // Live-ish: a teacher watching a test in progress wants the clocks to move.
-  const sittingsQ = useApi<{ inProgress: Sitting[]; submitted: Submitted[] }>(sittingsUrl, undefined, {
-    refetchInterval: 15_000,
+  const sittingsUrl = sittingsUrlFor(exam.id);
+  const leaveWatch = useLeaveWatch();
+  const { start: startWatching } = leaveWatch;
+  useEffect(() => startWatching(exam.id, exam.title), [startWatching, exam.id, exam.title]);
+  const watching = leaveWatch.isWatching(exam.id);
+  // While watched, the leaving watcher keeps this fresh (every 5 seconds while
+  // anyone is sitting it) through the shared cache; otherwise refresh it here.
+  const sittingsQ = useApi<ExamSittings>(sittingsUrl, undefined, {
+    refetchInterval: watching ? false : 15_000,
   });
   const inProgress = sittingsQ.data?.inProgress ?? [];
+  const alertedTakers = leaveWatch.alertedTakers(exam.id);
   const submitted = sittingsQ.data?.submitted ?? [];
   const loading = sittingsQ.isPending;
   const [busyId, setBusyId] = useState("");
@@ -896,7 +886,7 @@ function SittingsPanel({ exam, authFetch, access }: { exam: Exam; authFetch: Aut
     setBusyId(sessionId);
     setError("");
     try {
-      const res = await authFetch(`/api/exams/${exam.id}/sittings`, {
+      const res = await authFetch(sittingsUrl, {
         method: "PATCH",
         body: JSON.stringify({ sessionId, extraMins }),
       });
@@ -910,7 +900,7 @@ function SittingsPanel({ exam, authFetch, access }: { exam: Exam; authFetch: Aut
     }
   }
 
-  async function allowRetake(attempt: Submitted) {
+  async function allowRetake(attempt: FinishedSitting) {
     const ok = await confirm({
       title: `Allow ${attempt.takerName} a retake?`,
       message: `Their score of ${attempt.score}/${attempt.total} on “${exam.title}” is deleted so they can sit it again. This can’t be undone.`,
@@ -922,7 +912,7 @@ function SittingsPanel({ exam, authFetch, access }: { exam: Exam; authFetch: Aut
     setError("");
     try {
       const res = await authFetch(
-        `/api/exams/${exam.id}/sittings?attemptId=${attempt.id}`,
+        `${sittingsUrl}?attemptId=${attempt.id}`,
         { method: "DELETE" }
       );
       if (!res.ok) throw new Error("Could not clear that attempt");
@@ -938,6 +928,30 @@ function SittingsPanel({ exam, authFetch, access }: { exam: Exam; authFetch: Aut
     <div className="border-t border-smoke p-5">
       {dialog}
       {error && <p className="mb-3 text-sm font-semibold text-brand-red">{error}</p>}
+      <div data-tour="sitting-alerts" className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-btn border border-smoke px-4 py-2.5 text-[13px] text-graphite">
+        {watching ? (
+          <>
+            <span>
+              Watching this test: when a pupil leaves it, a box pops up in the corner, even if you close this or change tab.
+              On a phone, keep the portal open (the screen stays on).
+            </span>
+            <label className="flex cursor-pointer items-center gap-2 font-semibold text-ink">
+              <input type="checkbox" checked={leaveWatch.sound} onChange={(e) => leaveWatch.setSound(e.target.checked)} />
+              Beep too
+            </label>
+            <button type="button" onClick={() => leaveWatch.stop(exam.id)} className="cursor-pointer font-semibold text-brand-navy hover:underline">
+              Stop watching
+            </button>
+          </>
+        ) : (
+          <>
+            <span>Not watching this test for pupils leaving.</span>
+            <button type="button" onClick={() => startWatching(exam.id, exam.title)} className="cursor-pointer font-semibold text-brand-navy hover:underline">
+              Watch it
+            </button>
+          </>
+        )}
+      </div>
 
       <p className="font-display text-sm font-bold tracking-tight">Taking it now</p>
       {loading ? (
@@ -949,7 +963,7 @@ function SittingsPanel({ exam, authFetch, access }: { exam: Exam; authFetch: Aut
           {inProgress.map((s) => (
             <li
               key={s.id}
-              className="flex flex-wrap items-center gap-3 rounded-btn bg-mist px-4 py-3"
+              className={`flex flex-wrap items-center gap-3 rounded-btn bg-mist px-4 py-3 ${alertedTakers.has(s.takerKey) ? "ring-2 ring-brand-red" : ""}`}
             >
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-semibold">{s.takerName}</p>

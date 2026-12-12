@@ -1,5 +1,5 @@
 import "server-only";
-import { GRADE_KEY, gradeFor } from "@/lib/grades";
+import { gradeFor, gradeKeyFor, gradeRanges, type GradeKey } from "@/lib/grades";
 import { principalComment, TRAITS, type Rating, type Ratings } from "@/lib/reportCard";
 import { TERMS_IN_ORDER, type ReportSheet, type Student, type Term } from "@/lib/types";
 import { BRAND } from "./brand";
@@ -48,7 +48,7 @@ function drawFacts(doc: PDFKit.PDFDocument, y: number, rows: [string, string][][
 type ScoreRow = { name: string; ca: number | null; exam: number | null; total: number; percent: number };
 
 /** Subject-by-subject marks with grade and remark. Returns the y below the table. */
-function drawScores(doc: PDFKit.PDFDocument, startY: number, sheet: ReportSheet, rows: ScoreRow[]): number {
+function drawScores(doc: PDFKit.PDFDocument, startY: number, sheet: ReportSheet, rows: ScoreRow[], key: GradeKey): number {
   const headers = ["Subject", `CA (${sheet.caMax})`, `EXAM (${sheet.examMax})`, "Total", "Grade", "Remark"];
   return drawSubjectGrid(
     doc,
@@ -56,7 +56,7 @@ function drawScores(doc: PDFKit.PDFDocument, startY: number, sheet: ReportSheet,
     headers,
     0.3,
     rows.map((row) => {
-      const grade = gradeFor(row.percent);
+      const grade = gradeFor(row.percent, key);
       return [
         row.name,
         row.ca === null ? BLANK : mark(row.ca),
@@ -119,17 +119,28 @@ function drawSubjectGrid(
   return y;
 }
 
-/** "Keys: 100 - 80 [A]  80 - 65 [B] …", centred, the letters in colour. */
-function drawGradeKey(doc: PDFKit.PDFDocument, y: number): number {
-  const parts: { text: string; color: string }[] = [{ text: "Keys:     ", color: BRAND.graphite }];
-  GRADE_KEY.forEach((g, i) => {
-    const upper = i === 0 ? 100 : GRADE_KEY[i - 1].from;
-    parts.push({ text: `${upper} - ${g.from} `, color: BRAND.graphite });
-    parts.push({ text: `[${g.grade}]     `, color: i < 2 ? BRAND.green : BRAND.amber });
-  });
+const TONE_COLOR = { good: BRAND.green, fair: BRAND.amber, fail: BRAND.red } as const;
 
-  doc.font("Helvetica").fontSize(8.5);
-  let x = BOX.left + (BOX.width - parts.reduce((w, p) => w + doc.widthOfString(p.text), 0)) / 2;
+/**
+ * "Keys: 100 - 80 [A]  80 - 65 [B] …" (primary) or "Keys: 100 - 75 [A1]  74 - 70 [B2] …"
+ * (secondary), centred, the letters in colour: wide gaps when they fit on one
+ * line, then narrower, then smaller type.
+ */
+function drawGradeKey(doc: PDFKit.PDFDocument, y: number, key: GradeKey): number {
+  const partsWith = (gap: string) => [
+    { text: `Keys:${gap}`, color: BRAND.graphite },
+    ...gradeRanges(key).flatMap(({ grade, upper }) => [
+      { text: `${upper} - ${grade.from} `, color: BRAND.graphite },
+      { text: `[${grade.grade}]${gap}`, color: TONE_COLOR[grade.tone] },
+    ]),
+  ];
+  let size = 8.5;
+  doc.font("Helvetica").fontSize(size);
+  const width = (ps: { text: string }[]) => ps.reduce((w, p) => w + doc.widthOfString(p.text), 0);
+  let parts = partsWith("     ");
+  if (width(parts) > BOX.width) parts = partsWith("   ");
+  while (width(parts) > BOX.width && size > 6) doc.fontSize((size -= 0.5));
+  let x = BOX.left + (BOX.width - width(parts)) / 2;
   for (const part of parts) {
     doc.fillColor(part.color).text(part.text, x, y, { lineBreak: false });
     x += doc.widthOfString(part.text);
@@ -300,13 +311,14 @@ export function drawReportSheet(
     [["Next Resumption Date", sheet.nextTermBegins ? shortDate(sheet.nextTermBegins) : BLANK]],
   ]);
 
-  y = drawScores(doc, y + 8, sheet, rows);
-  y = drawGradeKey(doc, y + 9);
+  const key = gradeKeyFor(sheet.level);
+  y = drawScores(doc, y + 8, sheet, rows, key);
+  y = drawGradeKey(doc, y + 9, key);
 
   const { ratings, teacherComment, signedBy } = sheet.report;
   if (Object.keys(ratings).length > 0) y = drawEffectiveAreas(doc, y + 4, ratings);
   if (teacherComment) y = drawComment(doc, y + 8, "Teacher Comment", teacherComment, signedBy);
-  y = drawComment(doc, y + 8, "Principal's Comments", principalComment(overall, sheet.termName), BRAND.principalName, SIGNATURE);
+  y = drawComment(doc, y + 8, "Principal's Comments", principalComment(overall, sheet.termName, key), BRAND.principalName, SIGNATURE);
 
   drawChartBelow(doc, y, rows);
   drawFooter(doc, BOX);
@@ -363,6 +375,9 @@ export function drawSessionReport(
 ): void {
   const terms = TERMS_IN_ORDER.flatMap((name) => sheets.filter((s) => s.termName === name).slice(0, 1));
   const latest = terms[terms.length - 1];
+  // One grade per subject, for the session average: on the key of the class
+  // in the latest term with marks, the same key that term's own sheet uses.
+  const key = gradeKeyFor(latest.level);
 
   // Subjects in the latest term's report order, then any taken only earlier.
   const subjectNames: string[] = [];
@@ -437,7 +452,7 @@ export function drawSessionReport(
     ["Subject", ...TERMS_IN_ORDER.map(termHeader), "Total", "Average", "Grade", "Remark"],
     0.24,
     subjectRows.map((r) => {
-      const grade = gradeFor(r.percent);
+      const grade = gradeFor(r.percent, key);
       return [
         r.name,
         ...r.byTerm.map((m) => (m ? mark(m.total) : BLANK)),
@@ -448,7 +463,7 @@ export function drawSessionReport(
       ];
     })
   );
-  y = drawGradeKey(doc, y + 9);
+  y = drawGradeKey(doc, y + 9, key);
 
   const { teacherComment, signedBy } = latest.report;
   if (teacherComment) y = drawComment(doc, y + 8, `Teacher Comment (${latest.termName})`, teacherComment, signedBy);
@@ -456,7 +471,7 @@ export function drawSessionReport(
     doc,
     y + 8,
     `Principal's Comments (${latest.termName})`,
-    principalComment(termMarks(latest).overall, latest.termName),
+    principalComment(termMarks(latest).overall, latest.termName, key),
     BRAND.principalName,
     SIGNATURE
   );

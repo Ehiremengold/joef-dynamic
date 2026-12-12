@@ -339,6 +339,16 @@ function examsTour(role: StaffRole): TourStep[] {
       text: "Give each pupil the questions, and (if you choose) each question's options, in their own order, so classmates can't share answers. Question shuffling is on for new tests; option shuffling is off unless you turn it on. Marking is the same either way. A test that refers to a passage, a diagram or other questions keeps its question order, and options like “All of the above” stay in place.",
     },
     {
+      target: "sitting-alerts",
+      title: "Alert when a pupil leaves",
+      text: "Opening Sittings starts watching the test, and it keeps watching even if you close Sittings or change tab, for as many tests as you open. Within a few seconds of a pupil leaving (another app or tab, leaving full screen, or a locked phone), a red box pops up in the corner with their name and the time, it beeps, and the tab title flashes. Press “Seen” once you have checked on them. On a phone, keep the portal open: the screen stays on while you watch. A test nobody has sat for half an hour stops being watched by itself.",
+    },
+    {
+      target: "leave-watching",
+      title: "What you are watching",
+      text: "The tests being watched for pupils leaving. Untick “Beep too” for silence (it applies to every test). “Stop watching” ends it for all of them. On a computer, “Alert me in other tabs too” lets the portal show a notification while you are using another tab or app.",
+    },
+    {
       target: "sitting-left",
       title: "Left the test",
       text: "In red: how often a pupil left the test (another app or tab, leaving full screen, or a locked phone) and for how long in all. “Stayed on the test” means they never left. It isn't proof on its own: a power cut or a call can cause it, so ask before deciding.",

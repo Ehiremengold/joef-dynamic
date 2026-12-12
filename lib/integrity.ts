@@ -27,3 +27,8 @@ export function describeLeaving(leftCount: number | null, awaySeconds: number | 
   const times = leftCount === 1 ? "once" : `${leftCount} times`;
   return { text: `Left the test ${times}${awaySeconds ? ` (${formatDuration(awaySeconds)} away)` : ""}`, worrying: true };
 }
+
+/** The words of an invigilator's alert: "Ada Obi left the test", and "3 times now" from the second time on. */
+export function leaveAlertText(name: string, count: number): { headline: string; times: string } {
+  return { headline: `${name} left the test`, times: count > 1 ? `${count} times now` : "" };
+}

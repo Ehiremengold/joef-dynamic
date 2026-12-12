@@ -1,4 +1,4 @@
-import { gradeFor, type Grade } from "./grades";
+import { gradeFor, type GradeKey } from "./grades";
 
 /** The "Effective Areas" a class teacher rates each student on, in print order. */
 export const TRAITS = [
@@ -57,22 +57,14 @@ export function sanitizeRatings(raw: unknown): Ratings {
   return ratings;
 }
 
-const COMMENT_FOR_GRADE: Record<Grade["grade"], string> = {
-  A: "Excellent result, keep it up!",
-  B: "A very good result. Keep working hard.",
-  C: "A fair result; there is room for improvement next term.",
-  D: "A weak result. More effort and support are needed next term.",
-};
-
 /**
  * The principal's comment, written from the student's overall percentage for
- * the term with the same bands as the grade key. At the end of the session
- * (Third Term) it also gives the promotion verdict: promoted on a pass
- * (grade C or better), otherwise referred to the principal.
+ * the term with the bands of the class's grade key. At the end of the session
+ * (Third Term) it also gives the promotion verdict: promoted on a pass (45% or
+ * more on either key), otherwise referred to the principal.
  */
-export function principalComment(overallPercent: number, termName: string): string {
-  const grade = gradeFor(overallPercent).grade;
-  const comment = COMMENT_FOR_GRADE[grade];
-  if (termName !== "Third Term") return comment;
-  return `${comment} ${grade === "D" ? "Not promoted; please see the principal." : "Promoted."}`;
+export function principalComment(overallPercent: number, termName: string, key: GradeKey): string {
+  const grade = gradeFor(overallPercent, key);
+  if (termName !== "Third Term") return grade.comment;
+  return `${grade.comment} ${grade.pass ? "Promoted." : "Not promoted; please see the principal."}`;
 }

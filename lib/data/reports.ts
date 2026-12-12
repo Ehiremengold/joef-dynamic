@@ -99,6 +99,7 @@ export async function listReportSheets(studentId: string): Promise<ReportSheet[]
         sessionName: (term.academic_sessions as Row).name as string,
         termName: term.name as Term["name"],
         classLabel: first.classes ? classLabel(first.classes as Row) : null,
+        level: first.classes ? ((first.classes as Row).level as ClassName) : null,
         studentsInClass: summary ? (summary.students as number) : null,
         classAverage: summary ? Number(summary.average_percent) : null,
         attendance,

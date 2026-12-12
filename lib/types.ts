@@ -329,6 +329,8 @@ export type ReportSheet = {
   termName: Term["name"];
   /** The class they sat in that term, e.g. "Basic 1 (Ikoyi)". */
   classLabel: string | null;
+  /** That class's level, which picks the grade key (secondary or primary). */
+  level: ClassName | null;
   studentsInClass: number | null;
   /** Mean of the class's term percentages. */
   classAverage: number | null;
@@ -341,3 +343,33 @@ export type ReportSheet = {
   /** The class teacher's ratings and comment; empty until they write it. */
   report: TermReport;
 };
+
+/**
+ * GET /api/exams/:id/sittings: who is sitting a test now, and who has
+ * finished. `takerKey` is the same for one pupil's sitting and then their
+ * result, so the leaving watcher can follow a pupil who submits.
+ */
+export type LiveSitting = {
+  id: string;
+  takerKey: string;
+  takerName: string;
+  answered: number;
+  total: number;
+  secondsLeft: number;
+  extraMins: number;
+  lastSeenAt: string;
+  leftCount: number;
+  awaySeconds: number;
+};
+export type FinishedSitting = {
+  id: string;
+  takerKey: string;
+  takerName: string;
+  score: number;
+  total: number;
+  submittedAt: string;
+  startedAt: string | null;
+  leftCount: number | null;
+  awaySeconds: number | null;
+};
+export type ExamSittings = { inProgress: LiveSitting[]; submitted: FinishedSitting[] };

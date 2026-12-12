@@ -8,6 +8,7 @@ import Footer from "@/components/Footer";
 import { PAGE_WIDTH } from "@/components/pageWidth";
 import { browserClient } from "@/lib/supabase/browser";
 import ExamsPanel from "@/components/portal/staff/ExamsPanel";
+import { LeaveWatchProvider } from "@/components/portal/staff/LeaveWatch";
 import ResultsPanel from "@/components/portal/staff/ResultsPanel";
 import RosterPanel from "@/components/portal/staff/RosterPanel";
 import TeamPanel from "@/components/portal/staff/TeamPanel";
@@ -197,7 +198,7 @@ function useTab(): [Tab, (t: Tab) => void] {
 const ADMIN_TABS: Tab[] = ["classes", "sessions", "promotion", "team", "approvals"];
 
 // Bump a tab's number when its tour changes enough that everyone should see it again.
-const TAB_TOUR_VERSION: Partial<Record<Tab, number>> = { students: 9, exams: 12, team: 4, scores: 3, results: 4, reports: 2, classes: 2, sessions: 2 };
+const TAB_TOUR_VERSION: Partial<Record<Tab, number>> = { students: 9, exams: 13, team: 4, scores: 3, results: 4, reports: 2, classes: 2, sessions: 2 };
 
 const TABS: [Tab, string][] = [
   ["exams", "Exams & questions"],
@@ -247,7 +248,7 @@ export default function StaffPage() {
   }
 
   return (
-    <>
+    <LeaveWatchProvider>
       {dialog}
       {session.expired && me && (
         <SessionEndedDialog person={me} onSignedIn={session.signedInAgain} onSignOut={confirmAndSignOut} />
@@ -362,7 +363,7 @@ export default function StaffPage() {
         </section>
       </main>
       <Footer wide />
-    </>
+    </LeaveWatchProvider>
   );
 }
 

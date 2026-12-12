@@ -10,8 +10,12 @@ import {
   secondsLeft,
 } from "@/lib/data/attemptSessions";
 import { deleteAttempt, getAttemptById, listAttempts } from "@/lib/data/attempts";
+import type { ExamSittings } from "@/lib/types";
 
 type Params = { params: Promise<{ id: string }> };
+
+/** The same for one pupil's sitting and then their result, so leaving just before submitting is still noticed. */
+const takerKeyOf = (t: { id: string; studentId: string | null; candidateId: string | null }) => t.studentId ?? t.candidateId ?? t.id;
 
 /**
  * GET /api/exams/:id/sittings — staff view of who is mid-test right now, and who
@@ -32,9 +36,10 @@ export async function GET(_req: NextRequest, { params }: Params) {
       listAttempts({ examId: id }),
     ]);
 
-    return NextResponse.json({
+    const body: ExamSittings = {
       inProgress: sessions.map((s) => ({
         id: s.id,
+        takerKey: takerKeyOf(s),
         takerName: s.takerName,
         answered: s.answers.filter((a) => a !== null).length,
         total: exam.questions.length,
@@ -46,6 +51,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
       })),
       submitted: submitted.map((a) => ({
         id: a.id,
+        takerKey: takerKeyOf(a),
         takerName: a.takerName,
         score: a.score,
         total: a.total,
@@ -54,7 +60,8 @@ export async function GET(_req: NextRequest, { params }: Params) {
         leftCount: a.leftCount,
         awaySeconds: a.awaySeconds,
       })),
-    });
+    };
+    return NextResponse.json(body);
   } catch (e) {
     return errorResponse(e);
   }
