@@ -24,6 +24,7 @@ export type GradeKey = {
 const EXCELLENT = "Excellent result, keep it up!";
 const VERY_GOOD = "A very good result. Keep working hard.";
 const FAIR = "A fair result; there is room for improvement next term.";
+const PASS = "A pass, but more effort is needed next term.";
 const WEAK = "A weak result. More effort and support are needed next term.";
 
 /** Nursery and primary. */
@@ -37,7 +38,10 @@ export const PRIMARY_GRADE_KEY: GradeKey = {
   ],
 };
 
-/** JSS and SSS, on the WAEC lettering the school asked for (12 Dec 2026); there is no E8. */
+/**
+ * JSS and SSS, on the WAEC lettering the school asked for (12 Dec 2026). There
+ * is no E8, and F9 is 39 and below, so D7 covers 40 to 49.
+ */
 export const SECONDARY_GRADE_KEY: GradeKey = {
   wholeNumbers: true,
   grades: [
@@ -45,7 +49,7 @@ export const SECONDARY_GRADE_KEY: GradeKey = {
     { grade: "B2", from: 70, remark: "Very Good", pass: true, comment: VERY_GOOD, tone: "good" },
     { grade: "B3", from: 65, remark: "Good", pass: true, comment: "A good result. Keep working hard.", tone: "good" },
     ...[60, 55, 50].map((from, i) => ({ grade: `C${4 + i}`, from, remark: "Credit", pass: true, comment: FAIR, tone: "fair" as const })),
-    { grade: "D7", from: 45, remark: "Pass", pass: true, comment: "A pass, but more effort is needed next term.", tone: "fair" },
+    { grade: "D7", from: 40, remark: "Pass", pass: true, comment: PASS, tone: "fair" },
     { grade: "F9", from: 0, remark: "Fail", pass: false, comment: WEAK, tone: "fail" },
   ],
 };

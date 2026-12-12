@@ -61,7 +61,8 @@ export function sanitizeRatings(raw: unknown): Ratings {
  * The principal's comment, written from the student's overall percentage for
  * the term with the bands of the class's grade key. At the end of the session
  * (Third Term) it also gives the promotion verdict: promoted on a pass (45% or
- * more on either key), otherwise referred to the principal.
+ * more on the primary key, D7 or better, 40% or more, on the secondary key),
+ * otherwise referred to the principal.
  */
 export function principalComment(overallPercent: number, termName: string, key: GradeKey): string {
   const grade = gradeFor(overallPercent, key);
