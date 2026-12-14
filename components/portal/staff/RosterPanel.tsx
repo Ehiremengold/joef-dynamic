@@ -1,11 +1,11 @@
 "use client";
 
 import { classLabel } from "@/lib/classes";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError, EDITABLE, sendJson, useApi, useInvalidate } from "@/lib/client/api";
 import { isAdmin, isClassTeacherOf, isSuperAdmin } from "@/lib/roles";
 import type { ChangeRequest } from "@/lib/recordChanges";
-import { CLASSES, type AcademicSession, type Campus, type Class, type SignedInStaff, type Student, type Subject, type Term } from "@/lib/types";
+import { CLASSES, LEVEL_NAMES, type AcademicSession, type Campus, type Class, type SignedInStaff, type Student, type Subject, type Term } from "@/lib/types";
 import EditRecordDialog from "./EditRecordDialog";
 import DeleteStudentDialog from "./DeleteStudentDialog";
 import Pagination from "./Pagination";
@@ -44,6 +44,15 @@ function toQuery(f: RosterFilters): Record<string, string> {
   };
 }
 
+/** The Status option for pupils no longer at school; the deactivate notice points to it by name. */
+const LEFT_LABEL = "Left or graduated";
+
+/** "Ada Obi (JDCL-1234)": a name and the admission number that tells two of that name apart. */
+const studentRef = (s: Pick<Student, "fullName" | "admissionNumber">) => `${s.fullName} (${s.admissionNumber})`;
+
+/** A message above the roster: a new PIN to write down, an Undo, or an error. */
+type RosterNotice = { text: string; pin?: string; undo?: () => void; error?: boolean };
+
 /** Years students can have joined in: each session's first year, newest first. */
 const entryYears = (sessions: AcademicSession[]) =>
   [...new Set(sessions.map((x) => x.name.slice(0, 4)))].sort().reverse();
@@ -63,6 +72,12 @@ export default function RosterPanel({
     const cls = classes.find((c) => c.id === s.classId);
     return cls ? classLabel(cls) : s.className;
   };
+  /** "JSS 3 (Ikoyi)" for the confirm box; the level alone until classes load; "no class" when unassigned. */
+  const classForConfirm = (s: Student) => {
+    const cls = classes.find((c) => c.id === s.classId);
+    if (cls) return classLabel(cls);
+    return s.classId ? LEVEL_NAMES[s.className] ?? s.className : "no class";
+  };
   /**
    * Whose records this person looks after (PIN, subjects, transcript): an
    * admin, everyone's; a class teacher, their class's pupils. A subject
@@ -78,7 +93,8 @@ export default function RosterPanel({
   const [name, setName] = useState("");
   const [filters, setFilters] = useState(NO_FILTERS);
   const setFilter = (patch: Partial<RosterFilters>) => setFilters((f) => ({ ...f, ...patch }));
-  const [notice, setNotice] = useState<{ text: string; pin?: string } | null>(null);
+  const [notice, setNotice] = useState<RosterNotice | null>(null);
+  const noticeRef = useRef<HTMLDivElement>(null);
   const [subjectsFor, setSubjectsFor] = useState<Student | null>(null);
   const { rows: students, total, page, setPage, loading, reload, response } = usePagedList<Student>({
     url: "/api/students",
@@ -98,13 +114,20 @@ export default function RosterPanel({
 
   /** Assign to a class (classId set) or clear the assignment (classId ""). */
   async function assignClass(s: Student, classId: string) {
-    const res = await fetch("/api/students", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: s.id, action: "set-class", classId }),
-    });
-    if (res.status === 401) return onUnauthorized();
-    if (res.ok) reload();
+    try {
+      await sendJson("/api/students", "PATCH", { id: s.id, action: "set-class", classId });
+    } catch (e) {
+      return failed(e, "Could not move that student.");
+    }
+    await refreshAfterChange();
+  }
+
+  /** A pupil's class or status changed: the roster and every class's lists. */
+  const refreshAfterChange = () => invalidate("/api/students", "/api/classes/*");
+
+  function failed(e: unknown, fallback: string) {
+    if (e instanceof ApiError && e.status === 401) return onUnauthorized();
+    setNotice({ text: e instanceof Error ? e.message : fallback, error: true });
   }
 
   async function resetPin(s: Student) {
@@ -114,26 +137,56 @@ export default function RosterPanel({
       confirmLabel: "Reset PIN",
     });
     if (!ok) return;
-    const res = await fetch("/api/students", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: s.id, action: "reset-pin" }),
-    });
-    const d = await res.json();
-    if (res.ok) {
-      setNotice({ text: `New PIN for ${s.fullName} (${s.admissionNumber}):`, pin: d.pin });
+    try {
+      const d = await sendJson<{ pin: string }>("/api/students", "PATCH", { id: s.id, action: "reset-pin" });
+      setNotice({ text: `New PIN for ${studentRef(s)}:`, pin: d.pin });
+    } catch (e) {
+      failed(e, "Could not reset that PIN.");
     }
   }
 
-  async function toggleActive(s: Student) {
-    const res = await fetch("/api/students", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: s.id, action: "set-active", active: !s.active }),
-    });
-    if (res.status === 401) return onUnauthorized();
-    if (res.ok) reload();
+  /**
+   * Deactivate (after asking, naming the admission number and class, since two
+   * pupils can share a name) or reactivate. A deactivated pupil drops off the
+   * default "At school" list, so the notice offers Undo straight away.
+   */
+  async function setActive(s: Student, active: boolean) {
+    if (!active) {
+      const ok = await confirm({
+        title: `Deactivate ${s.fullName}?`,
+        message: `${s.fullName}, admission number ${s.admissionNumber}, ${classForConfirm(s)}. They can't sign in any more and leave the list of pupils at school. Their marks and results are kept, and you can reactivate them later.`,
+        confirmLabel: "Deactivate",
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    try {
+      await sendJson("/api/students", "PATCH", { id: s.id, action: "set-active", active });
+    } catch (e) {
+      return failed(e, "Could not change that student.");
+    }
+    setNotice(
+      active
+        ? { text: `${studentRef(s)} is active again.` }
+        : {
+            text: `${studentRef(s)} is deactivated. To bring them back later, set Status to “${LEFT_LABEL}” and press Reactivate.`,
+            undo: () => {
+              setNotice(null); // one press only
+              void setActive(s, true);
+            },
+          }
+    );
+    await refreshAfterChange();
   }
+
+  // An Undo is for the change just made: gone once the list is looked at differently.
+  useEffect(() => {
+    setNotice((n) => (n?.undo ? null : n));
+  }, [name, filters, page]);
+  // Deactivating from far down the table: bring the message (and its Undo) into view.
+  useEffect(() => {
+    if (notice?.undo || notice?.error) noticeRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [notice]);
 
   // Side by side only where every roster column fits beside the form (about
   // 1290px wide); below that the form goes on top and the table takes the row.
@@ -162,19 +215,32 @@ export default function RosterPanel({
         </div>
 
         {notice && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-card border border-brand-green bg-brand-green/10 px-4 py-3">
+          <div
+            ref={noticeRef}
+            role={notice.error ? "alert" : "status"}
+            className={`mt-3 flex flex-wrap items-center justify-between gap-3 rounded-card border px-4 py-3 ${
+              notice.error ? "border-brand-red bg-brand-red/5" : "border-brand-green bg-brand-green/10"
+            }`}
+          >
             <p className="text-sm font-semibold text-ink">
               {notice.text}{" "}
               {notice.pin && <span className="font-display text-lg text-brand-green">{notice.pin}</span>}
               {notice.pin && <span className="ml-2 font-normal text-graphite">Write this down. It won&rsquo;t be shown again.</span>}
             </p>
-            <button
-              type="button"
-              onClick={() => setNotice(null)}
-              className="cursor-pointer text-sm font-semibold text-graphite hover:text-ink"
-            >
-              Dismiss
-            </button>
+            <span className="flex gap-4">
+              {notice.undo && (
+                <button type="button" onClick={notice.undo} className="cursor-pointer text-sm font-semibold text-brand-navy hover:underline">
+                  Undo
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setNotice(null)}
+                className="cursor-pointer text-sm font-semibold text-graphite hover:text-ink"
+              >
+                Dismiss
+              </button>
+            </span>
           </div>
         )}
 
@@ -212,7 +278,7 @@ export default function RosterPanel({
             </FilterSelect>
             <FilterSelect label="Status" value={filters.status} onChange={(status) => setFilter({ status })}>
               <option value="active">At school (active)</option>
-              <option value="inactive">Left or graduated</option>
+              <option value="inactive">{LEFT_LABEL}</option>
               <option value="">Everyone</option>
             </FilterSelect>
             <FilterSelect label="Entry year" value={filters.year} onChange={(year) => setFilter({ year })}>
@@ -266,6 +332,21 @@ export default function RosterPanel({
                 : response?.periodMatch === "had-results"
                   ? ` with results recorded then${filters.campusId || filters.classKey ? ", in that class at the time" : ""}`
                   : ""}
+              {admin && filters.status === "active" && !response?.periodMatch && (
+                <button
+                  type="button"
+                  data-tour="students-include-left"
+                  onClick={() => setFilter({ status: "" })}
+                  className="ml-2 cursor-pointer font-semibold text-brand-navy hover:underline"
+                >
+                  Include pupils who have left or were deactivated
+                </button>
+              )}
+              {admin && response?.periodMatch === "at-school-now" && filters.status !== "inactive" && (
+                <span className="ml-1 text-ink">
+                  Deactivated pupils aren&rsquo;t listed for the current session. Choose &ldquo;Any session&rdquo; to find them.
+                </span>
+              )}
               {response?.periodMatch === "at-school-now" && filters.status === "inactive" && (
                 <span className="ml-1 text-ink">
                   The current session only lists students at school now, so nobody inactive appears. Choose &ldquo;Any session&rdquo; to see students who have left.
@@ -371,7 +452,7 @@ export default function RosterPanel({
                           <button
                             type="button"
                             data-tour="student-active"
-                            onClick={() => toggleActive(s)}
+                            onClick={() => setActive(s, !s.active)}
                             className="cursor-pointer text-[13px] font-semibold text-brand-red hover:underline"
                           >
                             {s.active ? "Deactivate" : "Reactivate"}
@@ -500,6 +581,7 @@ function SubjectExemptions({
   const loading = (Boolean(student.classId) && subjectsQ.isPending) || exemptionsQ.isPending;
   const [exemptIds, setExemptIds] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     if (exemptionsQ.data) setExemptIds(new Set(exemptionsQ.data.subjectIds || []));
@@ -516,17 +598,14 @@ function SubjectExemptions({
 
   async function save() {
     setSaving(true);
+    setError("");
     try {
-      const res = await fetch(`/api/students/${student.id}/subject-exemptions`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ subjectIds: Array.from(exemptIds) }),
-      });
-      if (res.status === 401) return onUnauthorized();
-      if (res.ok) {
-        await invalidate(exemptionsUrl);
-        onClose();
-      }
+      await sendJson(`/api/students/${student.id}/subject-exemptions`, "PUT", { subjectIds: Array.from(exemptIds) });
+      await invalidate(exemptionsUrl);
+      onClose();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) return onUnauthorized();
+      setError(e instanceof Error ? e.message : "Could not save those subjects.");
     } finally {
       setSaving(false);
     }
@@ -562,6 +641,7 @@ function SubjectExemptions({
           )}
         </div>
 
+        {error && <p role="alert" className="mt-4 text-sm font-semibold text-brand-red">{error}</p>}
         <div className="mt-5 flex justify-end gap-3">
           <button
             type="button"
