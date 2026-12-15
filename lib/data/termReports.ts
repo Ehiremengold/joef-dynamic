@@ -91,6 +91,18 @@ export async function listClassTermReports(classId: string, termId: string): Pro
   }));
 }
 
+/** The name a saved report is signed with, or null when none is saved yet. */
+export async function termReportSigner(studentId: string, termId: string): Promise<string | null> {
+  const { data, error } = await serviceClient()
+    .from("term_reports")
+    .select("signed_by")
+    .eq("student_id", studentId)
+    .eq("term_id", termId)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return (data?.signed_by as string | null | undefined) ?? null;
+}
+
 export async function saveTermReport(input: {
   studentId: string;
   termId: string;

@@ -4,7 +4,7 @@ import { AuthError, requireStaff } from "@/lib/auth/staff";
 import { getClassById } from "@/lib/data/classes";
 import { getStudentById } from "@/lib/data/students";
 import { getTermById } from "@/lib/data/terms";
-import { classForTerm, listClassTermReports, saveTermReport } from "@/lib/data/termReports";
+import { classForTerm, listClassTermReports, saveTermReport, termReportSigner } from "@/lib/data/termReports";
 import { MAX_COMMENT_LENGTH, sanitizeRatings } from "@/lib/reportCard";
 import { mayManageClass } from "@/lib/access";
 
@@ -32,9 +32,10 @@ export async function GET(req: NextRequest, { params }: Params) {
 
 /**
  * PUT /api/classes/:id/reports — { termId, studentId, ratings, teacherComment }.
- * Only the class's assigned class teacher may write a report — admins are not
- * exempt, since the comment is signed with the writer's name — and only for a
- * student who was in the class that term.
+ * The class teacher or an admin, and only for a student who was in the class
+ * that term. The comment stays the class teacher's: an admin correcting it
+ * keeps the name it was signed with (or the class teacher's, if none yet), so
+ * the report sheet never shows an admin's name as the class teacher.
  */
 export async function PUT(req: NextRequest, { params }: Params) {
   try {
@@ -42,8 +43,8 @@ export async function PUT(req: NextRequest, { params }: Params) {
     const { id } = await params;
     const cls = await getClassById(id);
     if (!cls) return NextResponse.json({ error: "Class not found" }, { status: 404 });
-    if (cls.classTeacherId !== staff.id) {
-      throw new AuthError("Only this class's class teacher can write its reports", 403);
+    if (!mayManageClass(staff, cls)) {
+      throw new AuthError("Only this class's class teacher or an admin can write its reports", 403);
     }
 
     const body = await req.json().catch(() => null);
@@ -61,15 +62,19 @@ export async function PUT(req: NextRequest, { params }: Params) {
       return NextResponse.json({ error: `Keep the comment under ${MAX_COMMENT_LENGTH} characters` }, { status: 400 });
     }
 
+    const signedBy =
+      cls.classTeacherId === staff.id
+        ? staff.fullName
+        : ((await termReportSigner(student.id, term.id)) ?? cls.classTeacherName ?? staff.fullName);
     await saveTermReport({
       studentId: student.id,
       termId: term.id,
       ratings: sanitizeRatings(body?.ratings),
       teacherComment,
-      signedBy: staff.fullName,
+      signedBy,
       updatedBy: staff.id,
     });
-    return NextResponse.json({ ok: true, signedBy: staff.fullName });
+    return NextResponse.json({ ok: true, signedBy });
   } catch (e) {
     return errorResponse(e);
   }

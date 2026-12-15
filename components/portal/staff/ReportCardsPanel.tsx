@@ -46,7 +46,8 @@ export default function ReportCardsPanel({ me, onUnauthorized }: { me: SignedInS
   }, [reportsUrl]);
 
   const cls = classes.find((c) => c.id === classId);
-  const canEdit = cls?.classTeacherId === me.id;
+  const isClassTeacher = cls?.classTeacherId === me.id;
+  const canEdit = isClassTeacher || isAdmin(me.role);
   const student = rows.find((r) => r.studentId === selected);
   const term = terms.find((t) => t.id === termId);
   // The printed sheet shows what's saved, so say when the screen has more.
@@ -158,9 +159,14 @@ export default function ReportCardsPanel({ me, onUnauthorized }: { me: SignedInS
       {!canEdit && (
         <p className="rounded-card border border-smoke bg-white px-4 py-3 text-[13px] text-graphite">
           Read only. Only this class&rsquo;s class teacher
-          {cls?.classTeacherName ? ` (${cls.classTeacherName})` : ""} can write its reports
-          {isAdmin(me.role) ? ". An admin can change the class teacher under the Classes tab" : ""}. You can still print
-          or download each student&rsquo;s report sheet.
+          {cls?.classTeacherName ? ` (${cls.classTeacherName})` : ""} or an admin can write its reports. You can still
+          view or download each student&rsquo;s report sheet.
+        </p>
+      )}
+      {canEdit && !isClassTeacher && (
+        <p className="rounded-card border border-smoke bg-white px-4 py-3 text-[13px] text-graphite">
+          As an admin you can correct this class&rsquo;s reports. The comment still prints with the class teacher&rsquo;s
+          name{cls?.classTeacherName ? ` (${cls.classTeacherName})` : ""}, not yours.
         </p>
       )}
       {(error || reportsQ.error) && (

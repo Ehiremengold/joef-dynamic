@@ -198,7 +198,7 @@ function useTab(): [Tab, (t: Tab) => void] {
 const ADMIN_TABS: Tab[] = ["classes", "sessions", "promotion", "team", "approvals"];
 
 // Bump a tab's number when its tour changes enough that everyone should see it again.
-const TAB_TOUR_VERSION: Partial<Record<Tab, number>> = { students: 11, exams: 13, team: 4, scores: 4, results: 4, reports: 3, classes: 2, sessions: 2 };
+const TAB_TOUR_VERSION: Partial<Record<Tab, number>> = { students: 11, exams: 13, team: 4, scores: 4, results: 4, reports: 4, classes: 2, sessions: 2 };
 
 const TABS: [Tab, string][] = [
   ["exams", "Exams & questions"],

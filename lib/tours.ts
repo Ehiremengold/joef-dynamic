@@ -693,7 +693,7 @@ const REPORTS_TOUR: TourStep[] = [
   {
     unless: "rc-ratings",
     title: "Writing a report",
-    text: "Once you pick a student, rate each effective area (such as Punctuality and Neatness) as Excellent, Very Good or Good, write a short comment, and press Save report. The comment prints with your name on the report sheet. Above the report you can print or download the student's report sheet for the term, and their session report.",
+    text: "Once you pick a student, rate each effective area (such as Punctuality and Neatness) as Excellent, Very Good or Good, write a short comment, and press Save report. The comment prints with the class teacher's name on the report sheet, even when an admin corrects it. Above the report you can print or download the student's report sheet for the term, and their session report.",
   },
   {
     target: "rc-ratings",
@@ -703,7 +703,7 @@ const REPORTS_TOUR: TourStep[] = [
   {
     target: "rc-comment",
     title: "Teacher's comment",
-    text: "A short comment about the student's term. It prints with your name on the report sheet.",
+    text: "A short comment about the student's term. It prints with the class teacher's name on the report sheet.",
   },
   {
     target: "rc-save",
