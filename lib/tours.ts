@@ -681,6 +681,11 @@ const REPORTS_TOUR: TourStep[] = [
     text: "The class whose reports you are writing.",
   },
   {
+    target: "rc-broadsheet",
+    title: "Class broadsheet",
+    text: "The whole class on one sheet for the term chosen above: each pupil's CA, exam, total and grade in every subject, then their overall total, average, grade and position, with each subject's class average at the bottom. It prints on landscape pages; a class with many subjects carries on across extra pages with the names repeated. View opens it in a new tab to check, then print or save it; Download saves the PDF.",
+  },
+  {
     target: "rc-list",
     title: "Students",
     text: "Pick a student to open their report. A green tick means every rating and the comment are done.",
@@ -706,9 +711,14 @@ const REPORTS_TOUR: TourStep[] = [
     text: "Saves this student's report. Then pick the next student from the list. The button stays at the bottom of the screen while you scroll.",
   },
   {
+    target: "rc-results",
+    title: "Check their results",
+    text: "The marks on this student's report sheet for the term, with each subject's total and grade and their overall, to check before viewing or printing the sheet. If a mark is wrong, correct it under Term scores (the subject's teacher, or an admin), then come back here: the corrected mark shows here and on the report sheet.",
+  },
+  {
     target: "rc-print",
-    title: "Print or download the report sheet",
-    text: "This student's report sheet for the term chosen above: their marks, grades, attendance, your ratings and comment, and the principal's comment. Print opens it in a new tab, where you can print it or save it; Download saves the PDF. It shows what's saved, so press Save report first. If no marks have been entered for the term yet, it says so.",
+    title: "View or download the report sheet",
+    text: "This student's report sheet for the term chosen above: their marks, grades, attendance, your ratings and comment, and the principal's comment. View opens it in a new tab to read through, then print or save it; Download saves the PDF. It shows what's saved, so press Save report first. If no marks have been entered for the term yet, it says so.",
   },
   {
     target: "rc-session",

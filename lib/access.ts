@@ -1,5 +1,6 @@
 import "server-only";
 import { AuthError } from "@/lib/auth/staff";
+import { classForTerm } from "@/lib/data/termReports";
 import { serviceClient } from "@/lib/supabase/server";
 import { isAdmin } from "@/lib/roles";
 import type { Class, ClassName, Exam, Staff, Student } from "@/lib/types";
@@ -61,6 +62,11 @@ export async function ownExamIds(staff: Who): Promise<Set<string> | null> {
   return new Set((data ?? []).map((r) => r.id as string));
 }
 
+/** May see a class's reports and print its documents (report cards, broadsheet): admins, and its class teacher. */
+export function mayManageClass(staff: Who, cls: Pick<Class, "classTeacherId">): boolean {
+  return isAdmin(staff.role) || cls.classTeacherId === staff.id;
+}
+
 /** May look after this pupil's records (report sheets, transcript, PIN): admins, and their class teacher. */
 export async function mayManageStudent(staff: Who, student: Pick<Student, "classId">): Promise<boolean> {
   if (isAdmin(staff.role)) return true;
@@ -68,6 +74,19 @@ export async function mayManageStudent(staff: Who, student: Pick<Student, "class
   const { data, error } = await serviceClient().from("classes").select("class_teacher_id").eq("id", student.classId).maybeSingle();
   if (error) throw new Error(error.message);
   return data?.class_teacher_id === staff.id;
+}
+
+/**
+ * May see a pupil's results for a term (report sheet, the marks on Report
+ * cards): whoever looks after them now, and the class teacher of the class
+ * they sat in that term, who still lists them on that term's report cards
+ * after they move class.
+ */
+export async function mayManageStudentForTerm(staff: Who, student: Pick<Student, "id" | "classId">, termId: string): Promise<boolean> {
+  if (await mayManageStudent(staff, student)) return true;
+  const thenClassId = await classForTerm(student.id, termId, student.classId);
+  if (!thenClassId || thenClassId === student.classId) return false;
+  return mayManageStudent(staff, { classId: thenClassId });
 }
 
 /** May see this result (slip, answers): admins; and whoever made the test (not once it's deleted). */

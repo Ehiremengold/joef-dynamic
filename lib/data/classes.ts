@@ -1,4 +1,5 @@
 import "server-only";
+import { printedClassLabel } from "@/lib/classes";
 import { serviceClient } from "@/lib/supabase/server";
 import { CLASSES, type Class, type ClassName, type ClassSubject } from "@/lib/types";
 
@@ -183,4 +184,16 @@ export async function subjectTeachersByClass(subjectId: string): Promise<Map<str
   const { data, error } = await serviceClient().from("class_subjects").select("class_id, teacher_id, staff(active)").eq("subject_id", subjectId);
   if (error) throw new Error(error.message);
   return new Map((data ?? []).map((r) => [r.class_id as string, activeTeacher(r as Row)]));
+}
+
+/**
+ * A class as read with "level, arm, campuses(name)", named as on printed
+ * school documents (printedClassLabel): "JSS 2A (Obalende)".
+ */
+export function printedClassLabelOfRow(cls: Record<string, unknown>): string {
+  return printedClassLabel({
+    level: cls.level as ClassName,
+    arm: (cls.arm as string | null) ?? null,
+    campusName: (cls.campuses as Record<string, unknown> | null)?.name as string | undefined,
+  });
 }

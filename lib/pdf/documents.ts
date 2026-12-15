@@ -56,7 +56,7 @@ function drawTable(
     }
 
     if (i % 2 === 1) {
-      doc.rect(startX, y, tableWidth, rowHeight).fill("#F5F5F7");
+      doc.rect(startX, y, tableWidth, rowHeight).fill(BRAND.zebra);
     }
     doc.fillColor(BRAND.graphite);
     let x = startX;
@@ -140,7 +140,7 @@ export async function buildResultSlipPdf(input: ResultSlipInput): Promise<Buffer
   const boxW = BOX.width - detailWidth - 20;
   const boxY = y;
   const boxH = 130;
-  doc.rect(boxX, boxY, boxW, boxH).fill("#F5F5F7");
+  doc.rect(boxX, boxY, boxW, boxH).fill(BRAND.zebra);
   doc
     .fillColor(BRAND.graphite)
     .font("Helvetica")

@@ -1,6 +1,8 @@
 import "server-only";
 import { serviceClient } from "@/lib/supabase/server";
-import { LEVEL_NAMES, TERMS_IN_ORDER, type ClassName, type ReleasedReport, type ReportSheet, type Term } from "@/lib/types";
+import { TERMS_IN_ORDER, type ClassName, type ReleasedReport, type ReportSheet, type Term } from "@/lib/types";
+import { inReportOrder, markOrNull } from "@/lib/termMarks";
+import { printedClassLabelOfRow } from "./classes";
 import { releasedTermIds } from "./terms";
 import { mapTermReport, TERM_REPORT_SELECT } from "./termReports";
 
@@ -10,15 +12,8 @@ const SCORE_SELECT =
   "ca_score, exam_score, ca_max, exam_max, term_id, class_id, subject_id, subjects(name), " +
   "terms(name, next_term_begins, session_id, academic_sessions(name)), classes(level, arm, campuses(name))";
 
-/** "Basic 1 (Ikoyi)", "JSS 2A (Obalende)", "Nursery 2 Silver (Obalende)". */
-function classLabel(cls: Row): string {
-  const arm = (cls.arm as string | null) ?? "";
-  const campus = (cls.campuses as Row | null)?.name as string | undefined;
-  const name = `${LEVEL_NAMES[cls.level as ClassName]}${arm.length > 1 ? " " : ""}${arm}`;
-  return campus ? `${name} (${campus})` : name;
-}
 
-const mark = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
+
 
 /**
  * Every term a student has scores for, as a report sheet each, newest first.
@@ -85,12 +80,12 @@ export async function listReportSheets(studentId: string): Promise<ReportSheet[]
       const subjects = rows
         .map((r) => ({
           name: (r.subjects as Row).name as string,
-          ca: mark(r.ca_score),
-          exam: mark(r.exam_score),
+          ca: markOrNull(r.ca_score),
+          exam: markOrNull(r.exam_score),
           // Subjects without a place in the class's order go last, A–Z.
           position: positionFor.get(`${classId}|${r.subject_id}`) ?? Infinity,
         }))
-        .sort((a, b) => a.position - b.position || a.name.localeCompare(b.name))
+        .sort(inReportOrder)
         .map(({ name, ca, exam }) => ({ name, ca, exam }));
 
       const sheet: ReportSheet = {
@@ -98,7 +93,7 @@ export async function listReportSheets(studentId: string): Promise<ReportSheet[]
         sessionId: term.session_id as string,
         sessionName: (term.academic_sessions as Row).name as string,
         termName: term.name as Term["name"],
-        classLabel: first.classes ? classLabel(first.classes as Row) : null,
+        classLabel: first.classes ? printedClassLabelOfRow(first.classes as Row) : null,
         level: first.classes ? ((first.classes as Row).level as ClassName) : null,
         studentsInClass: summary ? (summary.students as number) : null,
         classAverage: summary ? Number(summary.average_percent) : null,

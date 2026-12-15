@@ -21,11 +21,14 @@ function drawWatermark(doc: PDFKit.PDFDocument): void {
 }
 
 /**
- * A new A4 school document, crest watermarked on every page. Call `doc.end()`
+ * A new A4 school document (portrait unless asked), crest watermarked on every page. Call `doc.end()`
  * when finished; `done` then resolves to the PDF.
  */
-export function createDocument(margin: number): { doc: PDFKit.PDFDocument; done: Promise<Buffer> } {
-  const doc = new PDFDocument({ size: "A4", margin });
+export function createDocument(
+  margin: number,
+  layout: "portrait" | "landscape" = "portrait"
+): { doc: PDFKit.PDFDocument; done: Promise<Buffer> } {
+  const doc = new PDFDocument({ size: "A4", layout, margin });
   const chunks: Buffer[] = [];
   doc.on("data", (c: Buffer) => chunks.push(c));
   const done = new Promise<Buffer>((resolve) => {

@@ -8,6 +8,7 @@ export const BRAND = {
   smoke: "#DCDCE5",
   ink: "#1D1D1F",
   band: "#FCE38A", // title and table-header bands on school documents
+  zebra: "#F5F5F7", // every other row of a table
   green: "#15803D",
   amber: "#EA580C",
   schoolName: "Joef Dynamic College",

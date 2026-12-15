@@ -1,5 +1,6 @@
 import "server-only";
 import { gradeFor, gradeKeyFor, gradeRanges, type GradeKey } from "@/lib/grades";
+import { countTermMarks, printedMark } from "@/lib/termMarks";
 import { principalComment, TRAITS, type Rating, type Ratings } from "@/lib/reportCard";
 import { TERMS_IN_ORDER, type ReportSheet, type Student, type Term } from "@/lib/types";
 import { BRAND } from "./brand";
@@ -12,8 +13,6 @@ const BOX: Box = { left: REPORT_MARGIN, width: 595.28 - 2 * REPORT_MARGIN };
 const PAD = 5;
 
 const BLANK = "-";
-/** A mark or total, without trailing zeros: 60, 46.5. */
-const mark = (n: number): string => String(Math.round(n * 100) / 100);
 const shortDate = (iso: string): string => iso.split("-").reverse().join("/");
 
 function cellBorder(doc: PDFKit.PDFDocument, x: number, y: number, w: number, h: number): void {
@@ -59,9 +58,9 @@ function drawScores(doc: PDFKit.PDFDocument, startY: number, sheet: ReportSheet,
       const grade = gradeFor(row.percent, key);
       return [
         row.name,
-        row.ca === null ? BLANK : mark(row.ca),
-        row.exam === null ? BLANK : mark(row.exam),
-        mark(row.total),
+        printedMark(row.ca),
+        printedMark(row.exam),
+        printedMark(row.total),
         grade.grade,
         grade.remark,
       ];
@@ -153,21 +152,10 @@ const genderLabel = (student: Pick<Student, "gender">): string =>
   student.gender ? student.gender[0].toUpperCase() + student.gender.slice(1) : BLANK;
 
 /**
- * A term's marks as its report sheet counts them: every subject on the
- * sheet, a mark not entered counting as 0, out of CA + exam each; and the
- * term's overall percentage. The session report counts terms the same way,
- * so the two always agree.
+ * A term's marks as its report sheet counts them (lib/termMarks). The session
+ * report and the class broadsheet count terms the same way, so they agree.
  */
-function termMarks(sheet: ReportSheet): { rows: ScoreRow[]; obtained: number; obtainable: number; overall: number } {
-  const outOf = sheet.caMax + sheet.examMax;
-  const rows: ScoreRow[] = sheet.subjects.map((s) => {
-    const total = (s.ca ?? 0) + (s.exam ?? 0);
-    return { ...s, total, percent: (total / outOf) * 100 };
-  });
-  const obtained = rows.reduce((sum, r) => sum + r.total, 0);
-  const obtainable = rows.length * outOf;
-  return { rows, obtained, obtainable, overall: obtainable ? (obtained / obtainable) * 100 : 0 };
-}
+const termMarks = (sheet: ReportSheet) => countTermMarks(sheet.subjects, sheet);
 
 const SIGNATURE = SIGNATURE_PNG_BASE64 ? `data:image/png;base64,${SIGNATURE_PNG_BASE64}` : null;
 
@@ -282,7 +270,8 @@ export function drawReportSheet(
   student: Pick<Student, "fullName" | "gender">,
   sheet: ReportSheet
 ): void {
-  const { rows, obtained, obtainable, overall } = termMarks(sheet);
+  const { rows, obtained, obtainable, overall: counted } = termMarks(sheet);
+  const overall = counted ?? 0;
   const attendance = sheet.attendance;
 
   let y = drawLetterhead(doc, BOX, `${sheet.sessionName} ${sheet.termName} Report Sheet`);
@@ -305,7 +294,7 @@ export function drawReportSheet(
     ],
     [
       ["Total Marks Obtainable", String(obtainable)],
-      ["Total Marks Obtained", mark(obtained)],
+      ["Total Marks Obtained", printedMark(obtained)],
       ["Overall Performance", overall.toFixed(2)],
     ],
     [["Next Resumption Date", sheet.nextTermBegins ? shortDate(sheet.nextTermBegins) : BLANK]],
@@ -434,8 +423,8 @@ export function drawSessionReport(
       ["Times Absent", days(Math.max(0, opened - present))],
     ],
     [
-      ["Total Marks Obtainable", mark(obtainable)],
-      ["Total Marks Obtained", mark(obtained)],
+      ["Total Marks Obtainable", printedMark(obtainable)],
+      ["Total Marks Obtained", printedMark(obtained)],
       ["Next Resumption Date", latest.nextTermBegins ? shortDate(latest.nextTermBegins) : BLANK],
     ],
   ]);
@@ -455,8 +444,8 @@ export function drawSessionReport(
       const grade = gradeFor(r.percent, key);
       return [
         r.name,
-        ...r.byTerm.map((m) => (m ? mark(m.total) : BLANK)),
-        mark(r.total),
+        ...r.byTerm.map((m) => (m ? printedMark(m.total) : BLANK)),
+        printedMark(r.total),
         r.percent.toFixed(2),
         grade.grade,
         grade.remark,
@@ -471,7 +460,7 @@ export function drawSessionReport(
     doc,
     y + 8,
     `Principal's Comments (${latest.termName})`,
-    principalComment(termMarks(latest).overall, latest.termName, key),
+    principalComment(termMarks(latest).overall ?? 0, latest.termName, key),
     BRAND.principalName,
     SIGNATURE
   );

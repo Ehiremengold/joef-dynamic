@@ -1,4 +1,6 @@
 import "server-only";
+import type { NextRequest } from "next/server";
+import { AuthError, requireStaff } from "@/lib/auth/staff";
 
 /**
  * Turn a PDF buffer into a Response, staff routes share this. By default it
@@ -32,4 +34,38 @@ export function documentUnavailable(message: string, status = 404): Response {
       `<p style="margin:16px 0 0;color:#6e6e73;font-size:14px">You can close this tab.</p></main></body></html>`,
     { status, headers: { "Content-Type": "text/html; charset=utf-8" } }
   );
+}
+
+/** Thrown while making a document: the tab shows a plain page with this message instead. */
+export class DocumentUnavailable extends Error {
+  constructor(message: string, readonly status = 404) {
+    super(message);
+  }
+}
+
+/**
+ * The shared shape of the routes that make a PDF opened from a link in a new
+ * tab: anything that goes wrong comes back as a short page saying so (throw
+ * DocumentUnavailable to say why), never JSON or a bare error. `?view=1`
+ * opens the PDF in the browser to print or save; otherwise it downloads.
+ */
+export async function respondWithPdf(req: NextRequest, make: () => Promise<{ pdf: Buffer; filename: string }>): Promise<Response> {
+  try {
+    const { pdf, filename } = await make();
+    return pdfResponse(pdf, filename, { inline: req.nextUrl.searchParams.get("view") === "1" });
+  } catch (e) {
+    if (e instanceof DocumentUnavailable) return documentUnavailable(e.message, e.status);
+    console.error(e);
+    return documentUnavailable("Something went wrong making this document. Please try again in a moment.", 500);
+  }
+}
+
+/** The signed-in staff member, for a document route; otherwise a page asking them to sign in. */
+export async function staffForDocument() {
+  try {
+    return await requireStaff();
+  } catch (e) {
+    if (e instanceof AuthError) throw new DocumentUnavailable("Please sign in to the Staff Section first, then try again.", e.status);
+    throw e;
+  }
 }

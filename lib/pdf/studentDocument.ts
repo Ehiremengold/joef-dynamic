@@ -1,11 +1,10 @@
 import "server-only";
 import type { NextRequest } from "next/server";
-import { AuthError, requireStaff } from "@/lib/auth/staff";
 import { getStudentById } from "@/lib/data/students";
 import { listReportSheets } from "@/lib/data/reports";
-import { mayManageStudent } from "@/lib/access";
+import { mayManageStudent, mayManageStudentForTerm } from "@/lib/access";
 import type { ReportSheet, Student } from "@/lib/types";
-import { documentUnavailable, pdfResponse } from "./respond";
+import { DocumentUnavailable, respondWithPdf, staffForDocument } from "./respond";
 
 /** What a student document route makes: a PDF, or why there is none. */
 export type StudentDocument = { pdf: Buffer; filename: string } | { unavailable: string };
@@ -14,28 +13,22 @@ export type StudentDocument = { pdf: Buffer; filename: string } | { unavailable:
 export type DocumentOwner = { student: Student; sheets: ReportSheet[] } | { unavailable: string; status: number };
 
 /**
- * The shared shape of the routes that print a student's report sheets, for
- * staff and for the pupil themselves. `load` decides whose sheets these are
- * (or answers why not). The link opens in a new tab, so anything that goes
- * wrong comes back as a short page saying so, never JSON or a bare error.
- * `?view=1` opens the PDF in the browser to print or save; otherwise it
- * downloads.
+ * The routes that print a student's report sheets, for staff and for the
+ * pupil themselves (see respondWithPdf). `load` decides whose sheets these
+ * are, or answers why not.
  */
-export async function respondWithDocument(
+export function respondWithDocument(
   req: NextRequest,
   load: () => Promise<DocumentOwner>,
   make: (student: Student, sheets: ReportSheet[], query: URLSearchParams) => Promise<StudentDocument>
 ): Promise<Response> {
-  try {
+  return respondWithPdf(req, async () => {
     const owner = await load();
-    if ("unavailable" in owner) return documentUnavailable(owner.unavailable, owner.status);
+    if ("unavailable" in owner) throw new DocumentUnavailable(owner.unavailable, owner.status);
     const made = await make(owner.student, owner.sheets, req.nextUrl.searchParams);
-    if ("unavailable" in made) return documentUnavailable(made.unavailable);
-    return pdfResponse(made.pdf, made.filename, { inline: req.nextUrl.searchParams.get("view") === "1" });
-  } catch (e) {
-    console.error(e);
-    return documentUnavailable("Something went wrong making this document. Please try again in a moment.", 500);
-  }
+    if ("unavailable" in made) throw new DocumentUnavailable(made.unavailable);
+    return made;
+  });
 }
 
 /**
@@ -50,17 +43,13 @@ export function respondWithStudentDocument(
   return respondWithDocument(
     req,
     async () => {
-      let staff;
-      try {
-        staff = await requireStaff();
-      } catch (e) {
-        if (e instanceof AuthError) return { unavailable: "Please sign in to the Staff Section first, then try again.", status: e.status };
-        throw e;
-      }
+      const staff = await staffForDocument();
       const { id } = await studentId;
       const student = await getStudentById(id);
       if (!student) return { unavailable: "That student wasn't found.", status: 404 };
-      if (!(await mayManageStudent(staff, student))) {
+      // A term's sheet may also be printed by the class teacher they had that term.
+      const termId = req.nextUrl.searchParams.get("termId");
+      if (!(await (termId ? mayManageStudentForTerm(staff, student, termId) : mayManageStudent(staff, student)))) {
         return { unavailable: "Only an admin or this pupil's class teacher can print their report sheets.", status: 403 };
       }
       return { student, sheets: await listReportSheets(id) };

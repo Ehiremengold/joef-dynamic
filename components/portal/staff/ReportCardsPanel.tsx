@@ -5,8 +5,10 @@ import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ApiError, apiKey, EDITABLE, sendJson, useApi } from "@/lib/client/api";
 import { MAX_COMMENT_LENGTH, RATINGS, sameReport, TRAITS, type Rating, type Ratings, type TermReportRow } from "@/lib/reportCard";
+import { gradeFor, gradeKeyFor } from "@/lib/grades";
 import { isAdmin } from "@/lib/roles";
-import type { Class, SignedInStaff, Term } from "@/lib/types";
+import { countTermMarks, printedMark } from "@/lib/termMarks";
+import type { Class, ReportSheet, SignedInStaff, Term } from "@/lib/types";
 
 
 /**
@@ -139,6 +141,20 @@ export default function ReportCardsPanel({ me, onUnauthorized }: { me: SignedInS
         </div>
       </div>
 
+      {term && classId && (
+        <div className="rounded-btn bg-mist p-3">
+          <DocumentLinks
+            tour="rc-broadsheet"
+            label={`Class broadsheet (${term.name})`}
+            path={`/api/classes/${classId}/broadsheet`}
+            params={{ termId: term.id }}
+          />
+          <p className="mt-1 text-[12px] text-pewter">
+            Every pupil&rsquo;s marks in every subject for the term, with their average and position, on landscape pages.
+          </p>
+        </div>
+      )}
+
       {!canEdit && (
         <p className="rounded-card border border-smoke bg-white px-4 py-3 text-[13px] text-graphite">
           Read only. Only this class&rsquo;s class teacher
@@ -180,7 +196,8 @@ export default function ReportCardsPanel({ me, onUnauthorized }: { me: SignedInS
             <div ref={reportBox} className="scroll-mt-4 rounded-card border border-smoke bg-white p-6">
               <h3 className="font-display text-lg font-bold tracking-tight">{student.fullName}</h3>
               <p className="text-[13px] text-pewter">{student.admissionNumber}</p>
-              {/* At the top, so they're seen as soon as a student is picked. */}
+              {/* At the top, so they're seen as soon as a student is picked: the marks to check first, then the sheets. */}
+              {term && <TermResults studentId={student.studentId} term={term} onUnauthorized={onUnauthorized} />}
               {term && (
                 <div className="mt-4 space-y-2 rounded-btn bg-mist p-3">
                   <DocumentLinks
@@ -268,10 +285,83 @@ export default function ReportCardsPanel({ me, onUnauthorized }: { me: SignedInS
 }
 
 /**
- * "Report sheet (First Term): Print · Download". Print opens the PDF in the
- * browser's own viewer, to print or save; Download saves it. Both open a new
- * tab, so a "nothing to print yet" page never replaces this one (and anything
- * typed and not saved on it).
+ * The marks on the pupil's report sheet for the term, with totals, grades
+ * and their overall, to check on screen before the sheet is viewed, printed
+ * or sent. A wrong mark is corrected under Term scores; this refreshes when
+ * the page is come back to.
+ */
+function TermResults({ studentId, term, onUnauthorized }: { studentId: string; term: Term; onUnauthorized: () => void }) {
+  const resultsQ = useApi<{ sheet: ReportSheet | null }>(
+    `/api/students/${studentId}/term-results?termId=${term.id}`,
+    onUnauthorized,
+    { staleTime: 0 }
+  );
+  const sheet = resultsQ.data?.sheet;
+  // The tour points here whatever there is to show.
+  const box = (children: React.ReactNode) => (
+    <div data-tour="rc-results" className="mt-4">
+      {children}
+    </div>
+  );
+  if (resultsQ.error) return box(<p className="text-[13px] text-brand-red">{resultsQ.error.message}</p>);
+  if (resultsQ.isPending) return box(<p className="text-[13px] text-graphite">Getting their marks…</p>);
+  if (!sheet) {
+    return box(<p className="text-[13px] text-graphite">No marks have been entered for them for the {term.name} yet. Enter them under Term scores.</p>);
+  }
+  const key = gradeKeyFor(sheet.level);
+  const { rows, obtained, obtainable, overall } = countTermMarks(sheet.subjects, sheet);
+  return box(
+    <>
+      <h4 className="text-sm font-semibold">
+        {term.name} results{sheet.classLabel ? `, ${sheet.classLabel}` : ""}
+        {resultsQ.isFetching && <span className="ml-2 text-[12px] font-normal text-pewter">Checking for changes…</span>}
+      </h4>
+      <p className="text-[12px] text-pewter">
+        Check these before viewing or printing the report sheet below. A wrong mark is corrected under Term scores; come back here to
+        see it, and the report sheet shows it too.
+      </p>
+      <div className="mt-2 overflow-x-auto rounded-btn border border-smoke">
+        <table className="w-full text-left text-[13px]">
+          <thead>
+            <tr className="border-b border-smoke bg-mist text-[12px] uppercase tracking-wide text-pewter">
+              <th className="px-3 py-2 font-semibold">Subject</th>
+              <th className="px-3 py-2 font-semibold">CA ({sheet.caMax})</th>
+              <th className="px-3 py-2 font-semibold">Exam ({sheet.examMax})</th>
+              <th className="px-3 py-2 font-semibold">Total</th>
+              <th className="px-3 py-2 font-semibold">Grade</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => {
+              const grade = gradeFor(r.percent, key);
+              return (
+                <tr key={r.name} className="border-b border-smoke last:border-0">
+                  <td className="px-3 py-1.5 font-semibold">{r.name}</td>
+                  <td className="px-3 py-1.5 tabular-nums">{printedMark(r.ca)}</td>
+                  <td className="px-3 py-1.5 tabular-nums">{printedMark(r.exam)}</td>
+                  <td className="px-3 py-1.5 font-semibold tabular-nums">{printedMark(r.total)}</td>
+                  <td className={`px-3 py-1.5 font-semibold ${grade.pass ? "" : "text-brand-red"}`}>{grade.grade}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {overall !== null && (
+        <p className="mt-2 text-[13px]">
+          <span className="font-semibold">Overall:</span> {printedMark(obtained)} of {obtainable} ({overall.toFixed(2)}%), grade{" "}
+          {gradeFor(overall, key).grade}. A dash is a part not entered yet; it counts as 0.
+        </p>
+      )}
+    </>
+  );
+}
+
+/**
+ * "Report sheet (First Term): View · Download". View opens the PDF in the
+ * browser's own viewer, to read before printing, then print or save it;
+ * Download saves it. Both open a new tab, so a "nothing to print yet" page
+ * never replaces this one (and anything typed and not saved on it).
  */
 function DocumentLinks({ tour, label, path, params }: { tour: string; label: string; path: string; params: Record<string, string> }) {
   const url = (extra: Record<string, string> = {}) => `${path}?${new URLSearchParams({ ...params, ...extra })}`;
@@ -281,7 +371,7 @@ function DocumentLinks({ tour, label, path, params }: { tour: string; label: str
     <div data-tour={tour} className="flex flex-wrap items-center gap-2">
       <span className="mr-1 text-sm font-semibold">{label}</span>
       <a href={url({ view: "1" })} target="_blank" rel="noopener noreferrer" className={link}>
-        Print
+        View
       </a>
       <a href={url()} target="_blank" rel="noopener noreferrer" className={link}>
         Download

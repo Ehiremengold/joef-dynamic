@@ -1,6 +1,7 @@
 import "server-only";
 import { ConflictError } from "@/lib/api";
 import { serviceClient } from "@/lib/supabase/server";
+import { inReportOrder, markOrNull } from "@/lib/termMarks";
 import { addStudentExemptions, removeStudentExemptions } from "./subjects";
 import { CA_MAX, EXAM_MAX, type ScoreRow, type SubjectMark, type SubjectProgress } from "@/lib/types";
 import { classTermStudentIds } from "./termReports";
@@ -66,7 +67,7 @@ export async function listSubjectProgress(
         taking: studentIds.length - (exempt.get(r.subject_id as string) ?? 0),
       }))
       // Subjects without a place in the report order go last, A–Z (as on the report sheet).
-      .sort((a, b) => a.position - b.position || a.name.localeCompare(b.name))
+      .sort(inReportOrder)
       // Who may change it is the route's to say (it knows who is asking).
       .map(({ subjectId, name, teacherId, teacherName, entered, taking }) => ({ subjectId, name, teacherId, teacherName, entered, taking, editable: false })),
   };
@@ -89,15 +90,14 @@ export async function listSubjectSheet(classId: string, termId: string, subjectI
   ]);
   const scoreFor = new Map((scores ?? []).map((r) => [r.student_id as string, r]));
   const exemptIds = new Set((exempt ?? []).map((r) => r.student_id as string));
-  const mark = (v: unknown) => (v === null || v === undefined ? null : Number(v));
   return (students ?? []).map((s) => {
     const sc = scoreFor.get(s.id as string);
     return {
       studentId: s.id as string,
       fullName: s.full_name as string,
       admissionNumber: s.admission_number as string,
-      ca: mark(sc?.ca_score),
-      exam: mark(sc?.exam_score),
+      ca: markOrNull(sc?.ca_score),
+      exam: markOrNull(sc?.exam_score),
       // Exempt only where there's no mark: a mark shows a term they took it.
       exempt: !sc && exemptIds.has(s.id as string),
       inClass: s.class_id === classId,
@@ -232,12 +232,11 @@ export async function marksInSubjects(
     .eq("term_id", termId)
     .in("subject_id", subjectIds);
   if (error) throw new Error(error.message);
-  const mark = (v: unknown) => (v === null || v === undefined ? null : Number(v));
   return (data ?? []).map((r) => ({
     subjectId: r.subject_id as string,
     subjectName: ((r.subjects as unknown as { name: string } | null)?.name) ?? "A subject",
-    ca: mark(r.ca_score),
-    exam: mark(r.exam_score),
+    ca: markOrNull(r.ca_score),
+    exam: markOrNull(r.exam_score),
   }));
 }
 

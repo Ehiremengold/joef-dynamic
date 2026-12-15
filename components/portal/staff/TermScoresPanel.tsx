@@ -163,7 +163,7 @@ export default function TermScoresPanel({ me, onUnauthorized }: { me: SignedInSt
     } finally {
       setTakingBusy("");
       // This sheet and progress, report cards, and the pupil's Subjects box on the Students page.
-      await invalidate("/api/classes/*", `/api/students/${r.studentId}/subject-exemptions`);
+      await invalidate("/api/classes/*", `/api/students/${r.studentId}/subject-exemptions`, `/api/students/${r.studentId}/term-results`);
     }
   }
 
@@ -231,6 +231,8 @@ export default function TermScoresPanel({ me, onUnauthorized }: { me: SignedInSt
       );
       setEdits(null);
       client.invalidateQueries({ queryKey: apiKey(progressUrl), exact: true });
+      // Their marks as Report cards shows them.
+      void invalidate(...scores.map((r) => `/api/students/${r.studentId}/term-results`));
       setNotice(`${subject.name}: ${scores.length} student${scores.length === 1 ? "" : "s"} saved.`);
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) return onUnauthorized();

@@ -1,6 +1,7 @@
 import "server-only";
 import { serviceClient } from "@/lib/supabase/server";
 import type { Ratings, TermReport, TermReportRow } from "@/lib/reportCard";
+import { scorePlaces } from "./scoreRows";
 
 type Row = Record<string, unknown>;
 
@@ -13,19 +14,6 @@ export function mapTermReport(r: Row | undefined): TermReport {
     teacherComment: (r?.teacher_comment as string | null | undefined) ?? "",
     signedBy: (r?.signed_by as string | null | undefined) ?? null,
   };
-}
-
-/** Every term_scores row matching `filter` — a class's scores can pass Supabase's 1000-row cap. */
-async function allScoreRows(filter: { termId: string; classId?: string; studentIds?: string[] }): Promise<Row[]> {
-  const rows: Row[] = [];
-  for (let from = 0; ; from += 1000) {
-    let q = serviceClient().from("term_scores").select("student_id, class_id").eq("term_id", filter.termId);
-    if (filter.classId) q = q.eq("class_id", filter.classId);
-    if (filter.studentIds) q = q.in("student_id", filter.studentIds);
-    const { data } = await q.order("id").range(from, from + 999);
-    rows.push(...((data ?? []) as Row[]));
-    if (!data || data.length < 1000) return rows;
-  }
 }
 
 /**
@@ -58,8 +46,8 @@ export async function classesForTerm(
 ): Promise<Map<string, string | null>> {
   const out = new Map(students.map((s) => [s.id, s.classId]));
   if (students.length === 0) return out;
-  const scored = await allScoreRows({ termId, studentIds: students.map((s) => s.id) });
-  for (const r of scored) if (r.class_id) out.set(r.student_id as string, r.class_id as string);
+  const scored = await scorePlaces({ termId, studentIds: students.map((s) => s.id) });
+  for (const r of scored) if (r.classId) out.set(r.studentId, r.classId);
   return out;
 }
 
@@ -72,13 +60,13 @@ export async function classesForTerm(
 export async function classTermStudentIds(classId: string, termId: string): Promise<string[]> {
   const supa = serviceClient();
   const [scoredRows, { data: current }] = await Promise.all([
-    allScoreRows({ termId, classId }),
+    scorePlaces({ termId, classId }),
     supa.from("students").select("id").eq("class_id", classId).eq("active", true),
   ]);
-  const scored = new Set(scoredRows.map((r) => r.student_id as string));
+  const scored = new Set(scoredRows.map((r) => r.studentId));
   const currentIds = (current ?? []).map((s) => s.id as string).filter((id) => !scored.has(id));
   const scoredElsewhere = new Set(
-    currentIds.length ? (await allScoreRows({ termId, studentIds: currentIds })).map((r) => r.student_id as string) : []
+    currentIds.length ? (await scorePlaces({ termId, studentIds: currentIds })).map((r) => r.studentId) : []
   );
   return [...scored, ...currentIds.filter((id) => !scoredElsewhere.has(id))];
 }
