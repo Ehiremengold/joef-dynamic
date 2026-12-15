@@ -3,8 +3,9 @@ import { errorResponse } from "@/lib/api";
 import { AuthError, requireStaff } from "@/lib/auth/staff";
 import { findClassSubject, getClassById } from "@/lib/data/classes";
 import { mayMarkSubject } from "@/lib/access";
+import { getStudentById } from "@/lib/data/students";
 import { getTermById } from "@/lib/data/terms";
-import { listSubjectProgress, listSubjectSheet, subjectSheetRules, validMark, writeScores, type MarkChange, type ScoreWrite } from "@/lib/data/termScores";
+import { listSubjectProgress, listSubjectSheet, setTakesSubject, subjectSheetRules, validMark, writeScores, type MarkChange, type ScoreWrite } from "@/lib/data/termScores";
 import { isAdmin, isClassTeacherOf, teachesIn } from "@/lib/roles";
 import { CA_MAX, EXAM_MAX } from "@/lib/types";
 
@@ -105,6 +106,37 @@ export async function PUT(req: NextRequest, { params }: Params) {
       rows.push({ studentId, classId: id, ca, exam });
     }
     return NextResponse.json(await writeScores({ termId, subjectId, rows }));
+  } catch (e) {
+    return errorResponse(e);
+  }
+}
+
+/**
+ * PATCH /api/classes/:id/scores — { termId, subjectId, studentId, takes }:
+ * whether a pupil takes this subject (see setTakesSubject). Not taking it
+ * removes their mark for it this term. For an admin, whoever marks the
+ * subject, and the class teacher (who sets the same thing on the Students
+ * page), and only for pupils in the class now: it follows the pupil, so a
+ * pupil who has moved on is changed from their new class.
+ */
+export async function PATCH(req: NextRequest, { params }: Params) {
+  try {
+    const { id } = await params;
+    const body = await req.json().catch(() => null);
+    const termId = String(body?.termId || "");
+    const subjectId = String(body?.subjectId || "");
+    const studentId = String(body?.studentId || "");
+    if (!subjectId || !studentId || typeof body?.takes !== "boolean") {
+      return NextResponse.json({ error: "Invalid request" }, { status: 400 });
+    }
+    // Reading the sheet is enough for the class teacher; access() checks the rest.
+    await access(id, termId, { id: subjectId, write: false });
+    const student = await getStudentById(studentId);
+    if (student?.classId !== id) {
+      return NextResponse.json({ error: "That student isn't in this class now. Change it from their current class." }, { status: 400 });
+    }
+    await setTakesSubject({ studentId, subjectId, termId, takes: body.takes });
+    return NextResponse.json({ ok: true });
   } catch (e) {
     return errorResponse(e);
   }

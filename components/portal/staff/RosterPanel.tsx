@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, EDITABLE, sendJson, useApi, useInvalidate } from "@/lib/client/api";
 import { isAdmin, isClassTeacherOf, isSuperAdmin } from "@/lib/roles";
 import type { ChangeRequest } from "@/lib/recordChanges";
-import { CLASSES, LEVEL_NAMES, type AcademicSession, type Campus, type Class, type SignedInStaff, type Student, type Subject, type Term } from "@/lib/types";
+import { CLASSES, LEVEL_NAMES, markText, type AcademicSession, type Campus, type Class, type SignedInStaff, type Student, type Subject, type SubjectMark, type Term } from "@/lib/types";
 import EditRecordDialog from "./EditRecordDialog";
 import DeleteStudentDialog from "./DeleteStudentDialog";
 import Pagination from "./Pagination";
@@ -579,9 +579,11 @@ function SubjectExemptions({
     name: cs.subjectName,
   }));
   const loading = (Boolean(student.classId) && subjectsQ.isPending) || exemptionsQ.isPending;
+  const saved = exemptionsQ.data?.subjectIds;
   const [exemptIds, setExemptIds] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const { confirm, dialog } = useConfirm();
 
   useEffect(() => {
     if (exemptionsQ.data) setExemptIds(new Set(exemptionsQ.data.subjectIds || []));
@@ -596,15 +598,55 @@ function SubjectExemptions({
     });
   }
 
-  async function save() {
+  /**
+   * Save what changed since the box opened (so someone else's change to
+   * another subject isn't undone). A subject newly unticked loses its mark
+   * for the current term, so the server asks first (409 with the marks);
+   * saying yes sends them back, and the server checks they're still those.
+   */
+  async function save(confirmedMarks: SubjectMark[] = []): Promise<void> {
+    const before = new Set(saved ?? []);
+    const drop = Array.from(exemptIds).filter((sid) => !before.has(sid));
+    const take = Array.from(before).filter((sid) => !exemptIds.has(sid));
     setSaving(true);
     setError("");
     try {
-      await sendJson(`/api/students/${student.id}/subject-exemptions`, "PUT", { subjectIds: Array.from(exemptIds) });
-      await invalidate(exemptionsUrl);
+      await sendJson(exemptionsUrl, "PUT", { drop, take, confirmedMarks });
+      // The pupil's marks changed too: any open score sheet for their class.
+      await invalidate(exemptionsUrl, "/api/classes/*");
       onClose();
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) return onUnauthorized();
+      if (e instanceof ApiError && e.status === 409 && Array.isArray(e.body?.marks)) {
+        const marks = e.body.marks as SubjectMark[];
+        setSaving(false);
+        const ok = await confirm({
+          title: `Delete ${student.fullName}'s ${e.body.termName ?? "this term's"} ${marks.length === 1 ? "mark" : "marks"}?`,
+          message: (
+            <>
+              <span className="block">
+                {student.fullName} already has {marks.length === 1 ? "a mark" : "marks"} this term in{" "}
+                {marks.length === 1 ? "a subject" : "subjects"} you&rsquo;ve unticked:
+              </span>
+              <span className="mt-2 block">
+                {marks.map((m) => (
+                  <span key={m.subjectId} className="block font-semibold">
+                    {m.subjectName}: {markText(m)}
+                  </span>
+                ))}
+              </span>
+              <span className="mt-2 block">
+                Saving deletes {marks.length === 1 ? "it" : "them"}, so the subject no longer shows on their report sheet. Marks from
+                other terms stay.
+              </span>
+            </>
+          ),
+          confirmLabel: marks.length === 1 ? "Delete the mark and save" : "Delete the marks and save",
+          danger: true,
+        });
+        if (ok) return save(marks);
+        return;
+      }
       setError(e instanceof Error ? e.message : "Could not save those subjects.");
     } finally {
       setSaving(false);
@@ -617,8 +659,10 @@ function SubjectExemptions({
         <h3 className="font-display text-lg font-bold tracking-tight">
           {student.fullName}&rsquo;s subjects
         </h3>
+        {dialog}
         <p className="mt-1 text-[13px] text-pewter">
-          Untick any subject this student isn&rsquo;t offering, it will be left off their report card.
+          Untick any subject this student isn&rsquo;t offering: it is left off their report card, and any mark for it this term
+          is deleted (you&rsquo;re asked first).
         </p>
 
         <div className="mt-4 max-h-[300px] space-y-2 overflow-y-auto">
@@ -652,7 +696,7 @@ function SubjectExemptions({
           </button>
           <button
             type="button"
-            onClick={save}
+            onClick={() => void save()}
             disabled={saving || loading}
             className="cursor-pointer rounded-btn bg-brand-red px-4 py-2 text-sm font-semibold text-white hover:bg-brand-red-dark disabled:cursor-not-allowed disabled:opacity-50"
           >

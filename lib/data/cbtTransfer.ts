@@ -115,7 +115,8 @@ export async function planCbtTransfer(input: {
     };
     if (!classId) rows.push({ ...base, mark: null, current, action: "skip", note: "Not in a class" });
     else if (!takesSubject.has(classId)) rows.push({ ...base, mark: null, current, action: "skip", note: "Their class doesn't take this subject" });
-    else if (exemptIds.has(s.id as string)) rows.push({ ...base, mark: null, current, action: "skip", note: "Doesn't take this subject" });
+    // Exempt counts only without a mark this term, as on the score sheet.
+    else if (exemptIds.has(s.id as string) && !prev) rows.push({ ...base, mark: null, current, action: "skip", note: "Doesn't take this subject" });
     else if (current === null) rows.push({ ...base, mark, current, action: "add", note: null });
     else if (current === mark) rows.push({ ...base, mark, current, action: "keep", note: "Already this mark" });
     else if (input.overwrite) rows.push({ ...base, mark, current, action: "replace", note: null });

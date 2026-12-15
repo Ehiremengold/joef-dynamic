@@ -468,7 +468,7 @@ const STUDENTS_TOUR: TourStep[] = [
   {
     target: "student-subjects",
     title: "Subjects",
-    text: "Untick any of their class's subjects this student doesn't take, so it is left off their report card. Put them in a class first.",
+    text: "Untick any of their class's subjects this student doesn't take, so it is left off their report card. If they already have a mark for it this term, you're asked first, because saving deletes it (marks from other terms stay). It's the same as the “Takes it” box on Term scores. Put them in a class first.",
   },
   {
     target: "student-delete",
@@ -589,6 +589,11 @@ function scoresTour(role: StaffRole): TourStep[] {
       target: "scores-table",
       title: "Type the marks",
       text: "CA and exam for each student. The total and grade fill in as you type. Press Enter to go down the column. Already have them in Excel? Click the first student's CA box and paste the column; paste two columns (CA, then exam) to fill both. A mark outside the range turns red. Leave both boxes empty to remove a student's mark.",
+    },
+    {
+      target: "scores-takes",
+      title: "Who takes this subject",
+      text: "Untick “Takes it” for a pupil who doesn't offer this subject. Their mark for it this term is removed (you're asked first if there is one), and the subject no longer shows on their report sheet. Tick it again to put it back. A mark from a term they did take it stays on that term's sheet. Admins, the class teacher and the subject's teacher can do this, for pupils in the class now (others see it greyed). It's the same setting as the Subjects button on the Students page.",
     },
     {
       target: "scores-save",

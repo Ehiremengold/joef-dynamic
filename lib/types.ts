@@ -314,9 +314,21 @@ export type ScoreRow = {
   admissionNumber: string;
   ca: number | null;
   exam: number | null;
-  /** They don't take this subject (Students tab → Subjects). */
+  /**
+   * They don't take this subject (Students tab → Subjects, or "Takes it").
+   * Only where they have no mark for it this term: a mark from a term they
+   * did take it stays on that term's sheet, and can still be changed.
+   */
   exempt: boolean;
+  /** In this class now. "Takes it" is only changed for these (it follows the pupil, not the class). */
+  inClass: boolean;
 };
+
+/** A pupil's mark in one subject for one term, named: what dropping the subject deletes. */
+export type SubjectMark = { subjectId: string; subjectName: string; ca: number | null; exam: number | null };
+
+/** "CA 30, exam 45", "CA none, exam 45". */
+export const markText = (m: { ca: number | null; exam: number | null }) => `CA ${m.ca ?? "none"}, exam ${m.exam ?? "none"}`;
 
 /** One student's results for one term, as printed on their report sheet. */
 /** A term whose report sheet a pupil may see (released), as their results page lists it. */

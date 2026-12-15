@@ -3,10 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { classLabel } from "@/lib/classes";
-import { ApiError, apiKey, EDITABLE, sendJson, useApi } from "@/lib/client/api";
+import { ApiError, apiKey, EDITABLE, sendJson, useApi, useInvalidate } from "@/lib/client/api";
 import { gradeFor, gradeKeyFor } from "@/lib/grades";
-import { isAdmin, teachesIn } from "@/lib/roles";
-import type { Class, ScoreRow, SignedInStaff, SubjectProgress, Term } from "@/lib/types";
+import { isAdmin, isClassTeacherOf, teachesIn } from "@/lib/roles";
+import { markText, type Class, type ScoreRow, type SignedInStaff, type SubjectProgress, type Term } from "@/lib/types";
 import { useConfirm } from "./useConfirm";
 
 type Meta = { caMax: number; examMax: number };
@@ -37,6 +37,7 @@ const valid = (v: number | null, max: number) =>
  */
 export default function TermScoresPanel({ me, onUnauthorized }: { me: SignedInStaff; onUnauthorized: () => void }) {
   const client = useQueryClient();
+  const invalidate = useInvalidate();
   const { confirm, dialog } = useConfirm();
   const termsQ = useApi<{ terms: Term[] }>("/api/terms", onUnauthorized);
   const classesQ = useApi<{ classes: Class[] }>("/api/classes", onUnauthorized);
@@ -58,7 +59,8 @@ export default function TermScoresPanel({ me, onUnauthorized }: { me: SignedInSt
   // A teacher who is also an admin starts on their own class.
   const classId = chosenClass || classes.find((c) => c.classTeacherId === me.id)?.id || classes[0]?.id || "";
   // JSS and SSS grade on A1 to F9, the rest on A to D.
-  const gradeKey = gradeKeyFor(classes.find((c) => c.id === classId)?.level);
+  const cls = classes.find((c) => c.id === classId);
+  const gradeKey = gradeKeyFor(cls?.level);
 
   const progressUrl = termId && classId ? `/api/classes/${classId}/scores?termId=${termId}` : null;
   const progressQ = useApi<Progress>(progressUrl, onUnauthorized, EDITABLE);
@@ -69,6 +71,10 @@ export default function TermScoresPanel({ me, onUnauthorized }: { me: SignedInSt
     : (subjects.find((s) => s.editable) ?? subjects[0])?.subjectId ?? "";
   const subject = subjects.find((s) => s.subjectId === subjectId);
   const readOnly = !!subject && !subject.editable;
+  // Who takes the subject: whoever marks it, and the class teacher (as on the
+  // Students page). Everyone else sees the column, greyed.
+  const canSetTaking = !!subject && (subject.editable || isClassTeacherOf(me, cls));
+  const [takingBusy, setTakingBusy] = useState("");
 
   const sheetUrl = progressUrl && subjectId ? `${progressUrl}&subjectId=${subjectId}` : null;
   const sheetQ = useApi<Sheet>(sheetUrl, onUnauthorized, EDITABLE);
@@ -112,6 +118,62 @@ export default function TermScoresPanel({ me, onUnauthorized }: { me: SignedInSt
     setEdits(null);
     go();
   }
+
+  /**
+   * Tick or untick "Takes it". Unticking removes the pupil's mark for this
+   * subject this term, and drops anything typed for them and not saved
+   * (asked first when there is either), so the subject leaves their report
+   * sheet. The sheet is reloaded either way, so it shows what was saved.
+   */
+  async function setTaking(r: ScoreRow, takes: boolean) {
+    if (!sheetUrl || !subject) return;
+    const termName = terms.find((t) => t.id === termId)?.name ?? "this term";
+    const hasMark = r.ca !== null || r.exam !== null;
+    const hasTyping = fieldChanged(r, "ca") || fieldChanged(r, "exam");
+    if (!takes && (hasMark || hasTyping)) {
+      const lost = [
+        hasMark && `Their ${termName} ${subject.name} mark (${markText(r)}) is deleted.`,
+        hasTyping && "The marks typed for them here and not saved are dropped.",
+      ].filter(Boolean);
+      const ok = await confirm({
+        title: `${r.fullName} doesn't take ${subject.name}?`,
+        message: `${lost.join(" ")} ${subject.name} no longer shows on their report sheet. Marks from other terms stay. Tick the box again to put the subject back; ${hasMark ? "the mark" : "any mark"} would need entering again.`,
+        confirmLabel: hasMark ? "Remove the subject and its mark" : "Remove the subject",
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    setTakingBusy(r.studentId);
+    setError("");
+    setNotice("");
+    try {
+      await sendJson(`/api/classes/${classId}/scores`, "PATCH", { termId, subjectId, studentId: r.studentId, takes });
+      if (!takes) {
+        setEdits((prev) => {
+          if (!prev || prev.url !== sheetUrl || !prev.values[r.studentId]) return prev;
+          const values = { ...prev.values };
+          delete values[r.studentId];
+          return { url: prev.url, values };
+        });
+      }
+      setNotice(takes ? `${r.fullName} takes ${subject.name} again.` : `${r.fullName} doesn't take ${subject.name}: it's off their report sheet.`);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) return onUnauthorized();
+      setError(e instanceof Error ? e.message : "Could not change that.");
+    } finally {
+      setTakingBusy("");
+      // This sheet and progress, report cards, and the pupil's Subjects box on the Students page.
+      await invalidate("/api/classes/*", `/api/students/${r.studentId}/subject-exemptions`);
+    }
+  }
+
+  /** Why "Takes it" can't be changed for a pupil here, or undefined if it can. */
+  const takesLocked = (r: ScoreRow) =>
+    !canSetTaking
+      ? "Only an admin, the class teacher or this subject's teacher can change who takes it"
+      : !r.inClass
+        ? "Not in this class now: change it from their current class"
+        : undefined;
 
   const cellKey = (studentId: string, f: Field) => `${studentId}:${f}`;
   const editable = rows.filter((r) => !r.exempt);
@@ -307,6 +369,7 @@ export default function TermScoresPanel({ me, onUnauthorized }: { me: SignedInSt
                         <th className="px-4 py-3 font-semibold">Exam ({examMax})</th>
                         <th className="px-4 py-3 font-semibold">Total</th>
                         <th className="px-4 py-3 font-semibold">Grade</th>
+                        <th className="px-4 py-3 font-semibold">Takes it</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -326,9 +389,10 @@ export default function TermScoresPanel({ me, onUnauthorized }: { me: SignedInSt
                             <td className="px-4 py-2 font-semibold">
                               {r.fullName}
                               {r.exempt && <span className="ml-2 text-[12px] font-normal">Doesn&rsquo;t take this subject</span>}
+                              {!r.inClass && <span className="ml-2 text-[12px] font-normal text-pewter">Not in this class now</span>}
                               {clash && (
                                 <span className="block text-[12px] font-normal text-ink">
-                                  Someone else saved: CA {clash.ca ?? "none"}, exam {clash.exam ?? "none"}
+                                  Someone else saved: {markText(clash)}
                                 </span>
                               )}
                             </td>
@@ -360,6 +424,18 @@ export default function TermScoresPanel({ me, onUnauthorized }: { me: SignedInSt
                             })}
                             <td className="px-4 py-2 font-display font-bold tabular-nums">{total === null ? "" : total}</td>
                             <td className="px-4 py-2">{pct === null ? "" : gradeFor(pct, gradeKey).grade}</td>
+                            {/* The title sits on the cell: a disabled box shows no tooltip of its own. */}
+                            <td className="px-4 py-2" title={takesLocked(r)}>
+                              <input
+                                type="checkbox"
+                                data-tour={r === rows[0] ? "scores-takes" : undefined}
+                                aria-label={`${r.fullName} takes ${subject?.name ?? "this subject"}`}
+                                checked={!r.exempt}
+                                disabled={takingBusy !== "" || takesLocked(r) !== undefined}
+                                onChange={(e) => void setTaking(r, e.target.checked)}
+                                className={`h-4 w-4 cursor-pointer disabled:opacity-50 ${takingBusy ? "disabled:cursor-wait" : "disabled:cursor-not-allowed"}`}
+                              />
+                            </td>
                           </tr>
                         );
                       })}

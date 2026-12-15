@@ -114,21 +114,25 @@ export async function listStudentExemptions(studentId: string): Promise<string[]
   return (data ?? []).map((r) => r.subject_id as string);
 }
 
-/** Replace a student's full set of subject exemptions with `subjectIds`. */
-export async function setStudentExemptions(
-  studentId: string,
-  subjectIds: string[]
-): Promise<void> {
-  const supa = serviceClient();
-  const { error: delErr } = await supa
+/** Record that a student doesn't take these subjects (already recorded ones are left as they are). */
+export async function addStudentExemptions(studentId: string, subjectIds: string[]): Promise<void> {
+  if (subjectIds.length === 0) return;
+  const { error } = await serviceClient()
+    .from("student_subject_exemptions")
+    .upsert(
+      subjectIds.map((subjectId) => ({ student_id: studentId, subject_id: subjectId })),
+      { onConflict: "student_id,subject_id", ignoreDuplicates: true }
+    );
+  if (error) throw new Error(error.message);
+}
+
+/** Record that a student takes these subjects again. */
+export async function removeStudentExemptions(studentId: string, subjectIds: string[]): Promise<void> {
+  if (subjectIds.length === 0) return;
+  const { error } = await serviceClient()
     .from("student_subject_exemptions")
     .delete()
-    .eq("student_id", studentId);
-  if (delErr) throw new Error(delErr.message);
-
-  if (subjectIds.length === 0) return;
-  const { error: insErr } = await supa
-    .from("student_subject_exemptions")
-    .insert(subjectIds.map((subjectId) => ({ student_id: studentId, subject_id: subjectId })));
-  if (insErr) throw new Error(insErr.message);
+    .eq("student_id", studentId)
+    .in("subject_id", subjectIds);
+  if (error) throw new Error(error.message);
 }
